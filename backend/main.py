@@ -2,6 +2,8 @@ import base64
 import json
 import os
 import re
+import shutil
+import sys
 import tempfile
 import time
 import asyncio
@@ -73,6 +75,26 @@ COOKIE_FILE = _load_cookies()
 PLAYER_CLIENTS = [c.strip() for c in os.getenv("YT_PLAYER_CLIENTS", "web,tv_embedded,android").split(",") if c.strip()]
 
 
+def _find_js_runtimes() -> dict:
+    """Runtime de JavaScript para que yt-dlp resuelva los desafíos de YouTube (sin él, el cliente
+    'web' pierde casi todos los formatos). Se instala con pip (paquete 'deno'); la ruta se pasa
+    explícita porque el directorio de scripts del venv puede no estar en el PATH."""
+    found = {}
+    exe = "deno.exe" if os.name == "nt" else "deno"
+    deno = shutil.which("deno") or next(
+        (str(p) for p in (Path(sys.executable).parent / exe, Path(sys.prefix) / "bin" / exe) if p.is_file()), None
+    )
+    if deno:
+        found["deno"] = {"path": deno}
+    node = shutil.which("node")
+    if node:
+        found["node"] = {"path": node}
+    return found
+
+
+JS_RUNTIMES = _find_js_runtimes()
+
+
 def ydl_opts(**extra) -> dict:
     opts = {
         "quiet": True,
@@ -82,6 +104,8 @@ def ydl_opts(**extra) -> dict:
         "extractor_args": {"youtube": {"player_client": PLAYER_CLIENTS}},
         **extra,
     }
+    if JS_RUNTIMES:
+        opts["js_runtimes"] = JS_RUNTIMES
     if COOKIE_FILE:
         opts["cookiefile"] = COOKIE_FILE
     return opts
@@ -142,9 +166,23 @@ def _pick_manually(info: dict) -> dict:
         return {"requested_formats": [combined[0]], "title": info.get("title")}
     if audio:
         return {"requested_formats": ([video[0]] if video else []) + [audio[0]], "title": info.get("title")}
-    if video:
-        raise RuntimeError("YouTube solo ofrece pistas de vídeo sin audio para este vídeo")
-    raise RuntimeError("YouTube no ofrece ningún formato reproducible para este vídeo")
+    # sin nada reproducible: incluir en el error lo que YouTube SÍ devolvió, para diagnosticar
+    raise RuntimeError(
+        "YouTube no ofrece ningún formato reproducible para este vídeo. "
+        f"Formatos recibidos: {_summarize(info.get('formats', []))}. "
+        f"JS runtime: {list(JS_RUNTIMES) or 'ninguno'}. Cookies: {bool(COOKIE_FILE)}. Clientes: {PLAYER_CLIENTS}"
+    )
+
+
+def _summarize(formats: list, limit: int = 30) -> str:
+    """Resumen corto de formatos: id/protocolo/vídeo-audio/si trae URL."""
+    out = []
+    for f in formats[:limit]:
+        v = "v" if f.get("vcodec") not in (None, "none") else "-"
+        a = "a" if f.get("acodec") not in (None, "none") else "-"
+        out.append(f"{f.get('format_id')}:{f.get('protocol')}:{v}{a}:{'url' if f.get('url') else 'SIN-URL'}")
+    more = f" (+{len(formats) - limit} más)" if len(formats) > limit else ""
+    return (", ".join(out) or "ninguno") + more
 
 _cache: dict[str, tuple[float, dict]] = {}
 CACHE_TTL = 60 * 60 * 3  # las URLs de YouTube caducan en ~6h
@@ -213,6 +251,30 @@ def _extract(video_id: str) -> dict:
 @app.get("/")
 def root():
     return {"ok": True}
+
+
+@app.get("/debug")
+async def debug(id: str = "dQw4w9WgXcQ"):
+    """Diagnóstico: abre https://TU-APP.onrender.com/debug en el navegador. No expone cookies."""
+    info_ = {
+        "yt_dlp": yt_dlp.version.__version__,
+        "python": sys.version.split()[0],
+        "js_runtimes": list(JS_RUNTIMES),
+        "cookies_loaded": bool(COOKIE_FILE),
+        "player_clients": PLAYER_CLIENTS,
+    }
+
+    def run():
+        with yt_dlp.YoutubeDL(ydl_opts(format="all", ignore_no_formats_error=True)) as ydl:
+            return ydl.extract_info(f"https://www.youtube.com/watch?v={id}", download=False)
+
+    try:
+        info = await asyncio.to_thread(run)
+        info_["formatos"] = _summarize(info.get("formats", []), limit=60)
+        info_["titulo"] = info.get("title")
+    except Exception as e:
+        info_["error"] = clean_error(e)
+    return info_
 
 
 @app.get("/search")
