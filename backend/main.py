@@ -19,7 +19,13 @@ app = FastAPI(title="Musica backend")
 # ---------- Configuración de yt-dlp contra el bloqueo de IPs de datacenter ----------
 # Clientes móviles/TV de YouTube: suelen saltarse el bloqueo que sufre el cliente web en Render.
 # Se pueden cambiar sin tocar código con la variable YT_PLAYER_CLIENTS (p. ej. "mweb,tv").
-PLAYER_CLIENTS = [c.strip() for c in os.getenv("YT_PLAYER_CLIENTS", "ios,android,tv_embedded").split(",") if c.strip()]
+# Con cookies, ios/android las ignoran y 'web' sola da errores de PO Token: se usa tv_embedded + web.
+SECRET_COOKIE_PATHS = [
+    os.getenv("YT_COOKIES_FILE", ""),
+    "/etc/secrets/cookies.txt",  # Secret File de Render
+    str(Path(__file__).with_name("cookies.txt")),  # local: backend/cookies.txt
+    "cookies.txt",
+]
 MOBILE_UA = os.getenv(
     "YT_USER_AGENT",
     "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 "
@@ -28,17 +34,28 @@ MOBILE_UA = os.getenv(
 
 
 def _load_cookies() -> Optional[str]:
-    """Lee YOUTUBE_COOKIES (texto Netscape) o YOUTUBE_COOKIES_B64 (el mismo texto en base64,
-    más seguro porque el panel de Render puede cambiar tabuladores/saltos de línea)."""
-    raw = os.getenv("YOUTUBE_COOKIES", "")
-    b64 = os.getenv("YOUTUBE_COOKIES_B64", "")
-    if b64.strip():
-        try:
-            raw = base64.b64decode(b64).decode("utf-8")
-        except Exception:
-            print("YOUTUBE_COOKIES_B64 no es base64 válido; se ignora")
-            return None
-    raw = raw.strip().replace("\\n", "\n")
+    """Busca las cookies en este orden: Secret File (/etc/secrets/cookies.txt), cookies.txt local,
+    YOUTUBE_COOKIES_B64 y YOUTUBE_COOKIES. Devuelve la ruta de una COPIA escribible: los Secret Files
+    de Render son de solo lectura y yt-dlp reescribe el cookiefile al cerrar."""
+    raw = ""
+    for p in SECRET_COOKIE_PATHS:
+        if p and os.path.isfile(p):
+            try:
+                raw = Path(p).read_text(encoding="utf-8", errors="replace")
+                print(f"Cookies de YouTube leídas de {p}")
+                break
+            except Exception as e:
+                print(f"No se pudo leer {p}: {e}")
+    if not raw.strip():
+        raw = os.getenv("YOUTUBE_COOKIES", "")
+        b64 = os.getenv("YOUTUBE_COOKIES_B64", "")
+        if b64.strip():
+            try:
+                raw = base64.b64decode(b64).decode("utf-8")
+            except Exception:
+                print("YOUTUBE_COOKIES_B64 no es base64 válido; se ignora")
+                return None
+    raw = raw.strip().replace("\r\n", "\n").replace("\\n", "\n")
     if not raw:
         return None
     if not raw.startswith("# Netscape HTTP Cookie File"):
@@ -51,6 +68,10 @@ def _load_cookies() -> Optional[str]:
 
 
 COOKIE_FILE = _load_cookies()
+
+# Clientes de YouTube. Variable YT_PLAYER_CLIENTS para cambiarlos sin tocar código.
+_default_clients = "tv_embedded,web" if COOKIE_FILE else "ios,android,tv_embedded"
+PLAYER_CLIENTS = [c.strip() for c in os.getenv("YT_PLAYER_CLIENTS", _default_clients).split(",") if c.strip()]
 
 
 def ydl_opts(**extra) -> dict:

@@ -4,3 +4,7 @@ dist/
 __pycache__/
 *.pyc
 backend/featured_cache.json
+# NUNCA subir cookies a GitHub
+cookies.txt
+**/cookies.txt
+*.cookies
