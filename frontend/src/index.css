@@ -1,0 +1,15 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body, #root { background: #07070c; color: #f1f1f5; }
+body { margin: 0; font-family: Inter, system-ui, sans-serif; overscroll-behavior-y: none; }
+::-webkit-scrollbar { width: 8px; }
+::-webkit-scrollbar-thumb { background: #2a2a38; border-radius: 8px; }
+
+input[type='range'] { accent-color: #00f5d4; }
+.glass { background: rgba(16, 16, 26, 0.85); backdrop-filter: blur(16px); }
+.neon-text {
+  background: linear-gradient(90deg, #00f5d4, #9b5cff, #ff2e93);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
