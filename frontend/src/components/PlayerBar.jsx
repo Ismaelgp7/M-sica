@@ -14,7 +14,7 @@ const fmt = (s) => {
  *  - <video>  = pista de vídeo muda, sincronizada con el audio (solo se descarga en Modo Vídeo)
  */
 export default function PlayerBar() {
-  const { current, backend, next, prev, isFav, toggleFav } = useStore()
+  const { current, backend, next, prev, isFav, toggleFav, playing, setPlaying } = useStore()
   const audioRef = useRef(null)
   const videoRef = useRef(null)
   const audioCtxRef = useRef(null)
@@ -23,7 +23,6 @@ export default function PlayerBar() {
 
   const [mode, setMode] = useState(() => localStorage.getItem('mu_mode') || 'video')
   const [streamTick, setStreamTick] = useState(0)
-  const [playing, setPlaying] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [time, setTime] = useState(0)
@@ -193,7 +192,7 @@ export default function PlayerBar() {
 
   return (
     <div
-      className={`fixed inset-x-0 z-50 bottom-[3.9rem] md:bottom-0 md:left-60 glass border-t border-white/10 ${current ? '' : 'hidden'}`}
+      className={`fixed inset-x-0 z-50 bottom-[3.9rem] md:bottom-0 md:left-60 border-t border-white/10 bg-[#09090b]/50 backdrop-blur-xl ${current ? '' : 'hidden'}`}
     >
       <audio
         ref={audioRef}

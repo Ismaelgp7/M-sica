@@ -1,136 +1,24 @@
-import base64
+"""IGP Sound - backend.
+
+Búsqueda y audio/vídeo de YouTube a través de instancias públicas de Piped y, como respaldo,
+de Invidious. No usa yt-dlp ni cookies: las instancias ya hacen la extracción y sirven los
+flujos desde su propio proxy, así que no dependen de la IP del servidor ni de ninguna sesión.
+"""
+import asyncio
 import json
 import os
-import re
-import shutil
 import sys
-import tempfile
 import time
-import asyncio
 from pathlib import Path
-from typing import Optional
+from typing import Any, Awaitable, Callable, Optional
+from urllib.parse import parse_qs, quote, urlparse
 
 import httpx
-import yt_dlp
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 app = FastAPI(title="Musica backend")
-
-# ---------- Configuración de yt-dlp contra el bloqueo de IPs de datacenter ----------
-# Clientes móviles/TV de YouTube: suelen saltarse el bloqueo que sufre el cliente web en Render.
-# Se pueden cambiar sin tocar código con la variable YT_PLAYER_CLIENTS (p. ej. "mweb,tv").
-# Con cookies, ios/android las ignoran y 'web' sola da errores de PO Token: se usa tv_embedded + web.
-SECRET_COOKIE_PATHS = [
-    os.getenv("YT_COOKIES_FILE", ""),
-    "/etc/secrets/cookies.txt",  # Secret File de Render
-    str(Path(__file__).with_name("cookies.txt")),  # local: backend/cookies.txt
-    "cookies.txt",
-]
-MOBILE_UA = os.getenv(
-    "YT_USER_AGENT",
-    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 "
-    "(KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1",
-)
-
-
-def _load_cookies() -> Optional[str]:
-    """Busca las cookies en este orden: Secret File (/etc/secrets/cookies.txt), cookies.txt local,
-    YOUTUBE_COOKIES_B64 y YOUTUBE_COOKIES. Devuelve la ruta de una COPIA escribible: los Secret Files
-    de Render son de solo lectura y yt-dlp reescribe el cookiefile al cerrar."""
-    raw = ""
-    for p in SECRET_COOKIE_PATHS:
-        if p and os.path.isfile(p):
-            try:
-                raw = Path(p).read_text(encoding="utf-8", errors="replace")
-                print(f"Cookies de YouTube leídas de {p}")
-                break
-            except Exception as e:
-                print(f"No se pudo leer {p}: {e}")
-    if not raw.strip():
-        raw = os.getenv("YOUTUBE_COOKIES", "")
-        b64 = os.getenv("YOUTUBE_COOKIES_B64", "")
-        if b64.strip():
-            try:
-                raw = base64.b64decode(b64).decode("utf-8")
-            except Exception:
-                print("YOUTUBE_COOKIES_B64 no es base64 válido; se ignora")
-                return None
-    raw = raw.strip().replace("\r\n", "\n").replace("\\n", "\n")
-    if not raw:
-        return None
-    if not raw.startswith("# Netscape HTTP Cookie File"):
-        raw = "# Netscape HTTP Cookie File\n" + raw
-    # yt-dlp reescribe el archivo de cookies: usar una copia en un directorio temporal
-    path = Path(tempfile.gettempdir()) / "yt_cookies.txt"
-    path.write_text(raw + "\n", encoding="utf-8")
-    print(f"Cookies de YouTube cargadas ({len(raw.splitlines())} líneas)")
-    return str(path)
-
-
-COOKIE_FILE = _load_cookies()
-
-# Clientes de YouTube. Variable YT_PLAYER_CLIENTS para cambiarlos sin tocar código.
-PLAYER_CLIENTS = [c.strip() for c in os.getenv("YT_PLAYER_CLIENTS", "web,tv_embedded,android").split(",") if c.strip()]
-
-
-def _find_js_runtimes() -> dict:
-    """Runtime de JavaScript para que yt-dlp resuelva los desafíos de YouTube (sin él, el cliente
-    'web' pierde casi todos los formatos). Se instala con pip (paquete 'deno'); la ruta se pasa
-    explícita porque el directorio de scripts del venv puede no estar en el PATH."""
-    found = {}
-    exe = "deno.exe" if os.name == "nt" else "deno"
-    deno = shutil.which("deno") or next(
-        (str(p) for p in (Path(sys.executable).parent / exe, Path(sys.prefix) / "bin" / exe) if p.is_file()), None
-    )
-    if deno:
-        found["deno"] = {"path": deno}
-    node = shutil.which("node")
-    if node:
-        found["node"] = {"path": node}
-    return found
-
-
-JS_RUNTIMES = _find_js_runtimes()
-
-
-def ydl_opts(**extra) -> dict:
-    opts = {
-        "quiet": True,
-        "no_warnings": True,
-        "skip_download": True,
-        "user_agent": MOBILE_UA,
-        "extractor_args": {"youtube": {"player_client": PLAYER_CLIENTS}},
-        **extra,
-    }
-    if JS_RUNTIMES:
-        opts["js_runtimes"] = JS_RUNTIMES
-    if COOKIE_FILE:
-        opts["cookiefile"] = COOKIE_FILE
-    return opts
-
-
-_ANSI = re.compile(r"\x1b\[[0-9;]*m")
-
-
-def clean_error(e: Exception) -> str:
-    """Mensaje real de yt-dlp, sin colores ni prefijo 'ERROR:'."""
-    msg = _ANSI.sub("", str(e)).strip()
-    return re.sub(r"^ERROR:\s*", "", msg)
-
-
-def error_response(e: Exception, status: int = 502) -> JSONResponse:
-    msg = clean_error(e)
-    return JSONResponse(
-        status_code=status,
-        content={
-            "error": msg,
-            "detail": msg,
-            "player_clients": PLAYER_CLIENTS,
-            "cookies": bool(COOKIE_FILE),
-        },
-    )
 
 app.add_middleware(
     CORSMiddleware,
@@ -140,56 +28,77 @@ app.add_middleware(
     expose_headers=["Content-Range", "Accept-Ranges", "Content-Length"],
 )
 
-# YouTube ya no ofrece formatos combinados (video+audio): se piden dos pistas
-# (vídeo H.264 <=720p sin audio + audio m4a) y el frontend las sincroniza.
-FORMAT = (
-    "best[ext=mp4][acodec!=none][vcodec!=none]"  # 1º: vídeo+audio juntos (itag 18 y similares)
-    "/best[acodec!=none][vcodec!=none]"
-    "/bestvideo[height<=720][vcodec^=avc1]+bestaudio[ext=m4a]"  # 2º: dos pistas
-    "/bestvideo[height<=720]+bestaudio"
-    "/bestaudio"  # 3º: solo audio
-    "/best"
+# ---------- Instancias públicas (Piped primero, Invidious de respaldo) ----------
+# Se pueden cambiar sin tocar código: variables de entorno con URLs separadas por comas.
+def _env_list(name: str, default: list[str]) -> list[str]:
+    raw = os.getenv(name, "")
+    items = [u.strip().rstrip("/") for u in raw.split(",") if u.strip()]
+    return items or default
+
+
+PIPED_INSTANCES = _env_list(
+    "PIPED_INSTANCES",
+    ["https://kavin.rocks", "https://adminforge.de", "https://private.coffee", "https://leptons.xyz"],
 )
+INVIDIOUS_INSTANCES = _env_list(
+    "INVIDIOUS_INSTANCES",
+    ["https://nadeko.net", "https://datura.network"],
+)
+# Segundos que se espera a cada instancia antes de pasar a la siguiente.
+INSTANCE_TIMEOUT = float(os.getenv("INSTANCE_TIMEOUT", "7"))
+UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
+
+Instance = tuple[str, str]  # ("piped" | "invidious", url base)
+_last_ok: Optional[Instance] = None  # la última que respondió bien se prueba primero
 
 
-def _pick_manually(info: dict) -> dict:
-    """Respaldo si ningún selector de yt-dlp coincide: elige a mano entre info['formats']."""
-    fmts = [f for f in info.get("formats", []) if f.get("url") and str(f.get("protocol", "")).startswith("http")]
-    has = lambda f, k: f.get(k) not in (None, "none")
-    combined = [f for f in fmts if has(f, "vcodec") and has(f, "acodec")]
-    audio = [f for f in fmts if has(f, "acodec") and not has(f, "vcodec")]
-    video = [f for f in fmts if has(f, "vcodec") and not has(f, "acodec") and (f.get("height") or 0) <= 720]
-    audio.sort(key=lambda f: (f.get("ext") == "m4a", f.get("abr") or 0), reverse=True)
-    video.sort(key=lambda f: (str(f.get("vcodec", "")).startswith("avc1"), f.get("height") or 0), reverse=True)
-    combined.sort(key=lambda f: (f.get("ext") == "mp4", f.get("height") or 0), reverse=True)
-    if combined:
-        return {"requested_formats": [combined[0]], "title": info.get("title")}
-    if audio:
-        return {"requested_formats": ([video[0]] if video else []) + [audio[0]], "title": info.get("title")}
-    # sin nada reproducible: incluir en el error lo que YouTube SÍ devolvió, para diagnosticar
-    raise RuntimeError(
-        "YouTube no ofrece ningún formato reproducible para este vídeo. "
-        f"Formatos recibidos: {_summarize(info.get('formats', []))}. "
-        f"JS runtime: {list(JS_RUNTIMES) or 'ninguno'}. Cookies: {bool(COOKIE_FILE)}. Clientes: {PLAYER_CLIENTS}"
-    )
+def _instances() -> list[Instance]:
+    order: list[Instance] = [("piped", u) for u in PIPED_INSTANCES] + [("invidious", u) for u in INVIDIOUS_INSTANCES]
+    if _last_ok in order:
+        order.remove(_last_ok)
+        order.insert(0, _last_ok)
+    return order
 
 
-def _summarize(formats: list, limit: int = 30) -> str:
-    """Resumen corto de formatos: id/protocolo/vídeo-audio/si trae URL."""
-    out = []
-    for f in formats[:limit]:
-        v = "v" if f.get("vcodec") not in (None, "none") else "-"
-        a = "a" if f.get("acodec") not in (None, "none") else "-"
-        out.append(f"{f.get('format_id')}:{f.get('protocol')}:{v}{a}:{'url' if f.get('url') else 'SIN-URL'}")
-    more = f" (+{len(formats) - limit} más)" if len(formats) > limit else ""
-    return (", ".join(out) or "ninguno") + more
+class UpstreamError(RuntimeError):
+    pass
 
-_cache: dict[str, tuple[float, dict]] = {}
-CACHE_TTL = 60 * 60 * 3  # las URLs de YouTube caducan en ~6h
+
+async def _get_json(client: httpx.AsyncClient, url: str, **params) -> Any:
+    """GET que solo da por buena una respuesta 200 con JSON válido."""
+    r = await client.get(url, params=params or None)
+    if r.status_code != 200:
+        raise UpstreamError(f"HTTP {r.status_code}")
+    try:
+        return r.json()
+    except ValueError:
+        raise UpstreamError("respuesta no es JSON")
+
+
+async def _first_ok(op: Callable[[httpx.AsyncClient, str, str], Awaitable[Any]]) -> Any:
+    """Ejecuta `op(client, tipo, base)` contra cada instancia, una tras otra, y devuelve el primer
+    resultado válido. Cualquier fallo (red, timeout, no-200, JSON raro) pasa a la siguiente."""
+    global _last_ok
+    errors: list[str] = []
+    async with httpx.AsyncClient(timeout=INSTANCE_TIMEOUT, follow_redirects=True, headers={"User-Agent": UA}) as client:
+        for kind, base in _instances():
+            try:
+                result = await op(client, kind, base)
+            except Exception as e:  # noqa: BLE001 - queremos seguir con la siguiente instancia
+                errors.append(f"{base} ({kind}): {type(e).__name__} {e}".strip())
+                continue
+            _last_ok = (kind, base)
+            return result
+    raise UpstreamError("Ninguna instancia de Piped/Invidious respondió. " + " | ".join(errors))
+
+
+def error_response(e: Exception, status: int = 502) -> JSONResponse:
+    msg = str(e)
+    return JSONResponse(status_code=status, content={"error": msg, "detail": msg})
 
 
 def _fmt_duration(sec: Optional[float]) -> str:
-    if not sec:
+    if not sec or sec < 0:
         return ""
     sec = int(sec)
     h, rem = divmod(sec, 3600)
@@ -197,53 +106,116 @@ def _fmt_duration(sec: Optional[float]) -> str:
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
 
 
-def _search(q: str):
-    with yt_dlp.YoutubeDL(ydl_opts(extract_flat=True)) as ydl:
-        info = ydl.extract_info(f"ytsearch12:{q}", download=False)
-    out = []
-    for e in info.get("entries", []) or []:
-        if not e or not e.get("id"):
-            continue
-        out.append(
-            {
-                "id": e["id"],
-                "title": e.get("title"),
-                "channel": e.get("channel") or e.get("uploader"),
-                "duration": _fmt_duration(e.get("duration")),
-                "thumbnail": f"https://i.ytimg.com/vi/{e['id']}/hqdefault.jpg",
-            }
-        )
+# ---------- Búsqueda ----------
+def _video_id_from_url(url: str) -> Optional[str]:
+    """Piped devuelve '/watch?v=ID'."""
+    return (parse_qs(urlparse(url or "").query).get("v") or [None])[0]
+
+
+async def _search_op(client: httpx.AsyncClient, kind: str, base: str, q: str) -> list[dict]:
+    out: list[dict] = []
+    if kind == "piped":
+        data = await _get_json(client, f"{base}/search", q=q, filter="videos")
+        for it in data.get("items", []):
+            vid = _video_id_from_url(it.get("url", ""))
+            if vid and it.get("type", "stream") == "stream":
+                out.append({"id": vid, "title": it.get("title"), "channel": it.get("uploaderName"), "seconds": it.get("duration")})
+    else:
+        data = await _get_json(client, f"{base}/api/v1/search", q=q, type="video")
+        for it in data:
+            if it.get("type") == "video" and it.get("videoId"):
+                out.append({"id": it["videoId"], "title": it.get("title"), "channel": it.get("author"), "seconds": it.get("lengthSeconds")})
+    if not out:
+        raise UpstreamError("sin resultados")  # una instancia que devuelve vacío suele estar rota: probar otra
     return out
 
 
-def _extract(video_id: str) -> dict:
+async def _search_raw(q: str) -> list[dict]:
+    return await _first_ok(lambda c, k, b: _search_op(c, k, b, q))
+
+
+# ---------- Flujos de audio / vídeo ----------
+def _height(f: dict) -> int:
+    if f.get("height"):
+        return int(f["height"])
+    for key in ("size", "resolution", "quality", "qualityLabel"):
+        v = str(f.get(key) or "")
+        if "x" in v and v.split("x")[-1].isdigit():
+            return int(v.split("x")[-1])
+        digits = "".join(ch for ch in v.split("p")[0] if ch.isdigit()) if "p" in v else ""
+        if digits:
+            return int(digits)
+    return 0
+
+
+def _bitrate(f: dict) -> int:
+    try:
+        return int(f.get("bitrate") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _pick_streams(audio: list[dict], video: list[dict], combined: list[dict]) -> tuple[Optional[str], Optional[str]]:
+    """Mejor audio y mejor vídeo (<=720p). Cada dict lleva 'mime', 'url', 'bitrate'/'height'.
+    Se prefiere MP4/M4A (el único contenedor que reproduce Safari/iPhone)."""
+    audio = [f for f in audio if f.get("url")]
+    video = [f for f in video if f.get("url") and 0 < _height(f) <= 720]
+    combined = [f for f in combined if f.get("url")]
+    is_mp4 = lambda f: str(f.get("mime", "")).startswith(("audio/mp4", "video/mp4"))
+    audio.sort(key=lambda f: (is_mp4(f), _bitrate(f)), reverse=True)
+    video.sort(key=lambda f: (is_mp4(f), _height(f), _bitrate(f)), reverse=True)
+    combined.sort(key=lambda f: (is_mp4(f), _height(f)), reverse=True)
+    a = audio[0]["url"] if audio else (combined[0]["url"] if combined else None)
+    v = video[0]["url"] if video else (combined[0]["url"] if combined else None)
+    return a, v
+
+
+async def _streams_op(client: httpx.AsyncClient, kind: str, base: str, vid: str) -> dict:
+    if kind == "piped":
+        d = await _get_json(client, f"{base}/streams/{quote(vid)}")
+        audio = [{"url": s.get("url"), "mime": s.get("mimeType", ""), "bitrate": s.get("bitrate")} for s in d.get("audioStreams") or []]
+        video = [
+            {"url": s.get("url"), "mime": s.get("mimeType", ""), "bitrate": s.get("bitrate"), "height": s.get("height")}
+            for s in d.get("videoStreams") or []
+            if s.get("videoOnly")
+        ]
+        combined = [
+            {"url": s.get("url"), "mime": s.get("mimeType", ""), "height": s.get("height")}
+            for s in d.get("videoStreams") or []
+            if not s.get("videoOnly")
+        ]
+        title = d.get("title")
+    else:
+        # local=true: las URLs apuntan al proxy de la propia instancia (las de googlevideo van ligadas a su IP)
+        d = await _get_json(client, f"{base}/api/v1/videos/{quote(vid)}", local="true")
+        audio, video = [], []
+        for s in d.get("adaptiveFormats") or []:
+            t = str(s.get("type", ""))
+            item = {"url": s.get("url"), "mime": t, "bitrate": s.get("bitrate"), "size": s.get("size"), "resolution": s.get("resolution")}
+            if t.startswith("audio/"):
+                audio.append(item)
+            elif t.startswith("video/"):
+                video.append(item)
+        combined = [
+            {"url": s.get("url"), "mime": str(s.get("type", "")), "qualityLabel": s.get("qualityLabel"), "size": s.get("size")}
+            for s in d.get("formatStreams") or []
+        ]
+        title = d.get("title")
+    a, v = _pick_streams(audio, video, combined)
+    if not a:
+        raise UpstreamError("la instancia no devolvió ningún audio")
+    return {"audio": a, "video": v, "title": title}
+
+
+_cache: dict[str, tuple[float, dict]] = {}
+CACHE_TTL = 60 * 60 * 3  # las URLs de los flujos caducan en ~6h
+
+
+async def _extract(video_id: str) -> dict:
     cached = _cache.get(video_id)
     if cached and time.time() - cached[0] < CACHE_TTL:
         return cached[1]
-    url = f"https://www.youtube.com/watch?v={video_id}"
-    # ignore_no_formats_error: si ningún selector coincide, yt-dlp devuelve igualmente la lista
-    # completa de formatos (info["formats"]) en vez de lanzar "Requested format is not available".
-    with yt_dlp.YoutubeDL(ydl_opts(format=FORMAT, ignore_no_formats_error=True)) as ydl:
-        info = ydl.extract_info(url, download=False)
-    if not info.get("requested_formats") and not info.get("url"):
-        info = _pick_manually(info)  # nunca fallar por formato: elegir a mano el mejor disponible
-    video_url = audio_url = None
-    video_h = audio_h = {}
-    for f in info.get("requested_formats") or [info]:
-        # cada cliente (ios/android/tv) exige sus propias cabeceras al descargar: guardarlas
-        if f.get("vcodec") not in (None, "none"):
-            video_url, video_h = f["url"], f.get("http_headers") or {}
-        if f.get("acodec") not in (None, "none"):
-            audio_url, audio_h = f["url"], f.get("http_headers") or {}
-    if not audio_url:
-        raise RuntimeError("no audio format")
-    data = {
-        "audio": audio_url,
-        "video": video_url,
-        "audio_headers": audio_h,
-        "video_headers": video_h,
-        "title": info.get("title"),
-    }
+    data = await _first_ok(lambda c, k, b: _streams_op(c, k, b, video_id))
     _cache[video_id] = (time.time(), data)
     return data
 
@@ -254,27 +226,23 @@ def root():
 
 
 @app.get("/debug")
-async def debug(id: str = "dQw4w9WgXcQ"):
-    """Diagnóstico: abre https://TU-APP.onrender.com/debug en el navegador. No expone cookies."""
-    info_ = {
-        "yt_dlp": yt_dlp.version.__version__,
-        "python": sys.version.split()[0],
-        "js_runtimes": list(JS_RUNTIMES),
-        "cookies_loaded": bool(COOKIE_FILE),
-        "player_clients": PLAYER_CLIENTS,
-    }
+async def debug():
+    """Diagnóstico: abre https://TU-APP.onrender.com/debug para ver qué instancias responden ahora."""
 
-    def run():
-        with yt_dlp.YoutubeDL(ydl_opts(format="all", ignore_no_formats_error=True)) as ydl:
-            return ydl.extract_info(f"https://www.youtube.com/watch?v={id}", download=False)
+    async def probe(client: httpx.AsyncClient, kind: str, base: str):
+        url = f"{base}/streams/dQw4w9WgXcQ" if kind == "piped" else f"{base}/api/v1/videos/dQw4w9WgXcQ"
+        t0 = time.time()
+        try:
+            r = await client.get(url)
+            ok = r.status_code == 200
+            status: Any = r.status_code
+        except Exception as e:  # noqa: BLE001
+            ok, status = False, type(e).__name__
+        return {"instance": base, "kind": kind, "ok": ok, "status": status, "ms": int((time.time() - t0) * 1000)}
 
-    try:
-        info = await asyncio.to_thread(run)
-        info_["formatos"] = _summarize(info.get("formats", []), limit=60)
-        info_["titulo"] = info.get("title")
-    except Exception as e:
-        info_["error"] = clean_error(e)
-    return info_
+    async with httpx.AsyncClient(timeout=INSTANCE_TIMEOUT, follow_redirects=True, headers={"User-Agent": UA}) as client:
+        results = await asyncio.gather(*[probe(client, k, b) for k, b in _instances()])
+    return {"python": sys.version.split()[0], "last_ok": _last_ok, "instances": results}
 
 
 @app.get("/search")
@@ -282,9 +250,39 @@ async def search(q: str):
     if not q.strip():
         return []
     try:
-        return await asyncio.to_thread(_search, q)
-    except Exception as e:
+        items = await _search_raw(q)
+    except Exception as e:  # noqa: BLE001
         return error_response(e)
+    return [
+        {
+            "id": it["id"],
+            "title": it["title"],
+            "channel": it["channel"],
+            "duration": _fmt_duration(it["seconds"]),
+            "thumbnail": f"https://i.ytimg.com/vi/{it['id']}/hqdefault.jpg",
+        }
+        for it in items[:12]
+    ]
+
+
+# ---------- Miniaturas (solo para que el navegador pueda leer el color de la carátula) ----------
+THUMB_HOSTS = ("ytimg.com", "mzstatic.com")  # YouTube e iTunes: evita que /thumb sea un proxy abierto
+
+
+@app.get("/thumb")
+async def thumb(u: str):
+    host = (urlparse(u).hostname or "").lower()
+    if urlparse(u).scheme not in ("http", "https") or not any(host == h or host.endswith("." + h) for h in THUMB_HOSTS):
+        raise HTTPException(400, "host no permitido")
+    async with httpx.AsyncClient(timeout=10, follow_redirects=False, headers={"User-Agent": UA}) as c:
+        r = await c.get(u)
+    if r.status_code != 200 or not r.headers.get("content-type", "").startswith("image/"):
+        raise HTTPException(502, "no se pudo obtener la imagen")
+    return Response(
+        r.content,
+        media_type=r.headers["content-type"],
+        headers={"Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=86400"},
+    )
 
 
 # ---------- Artistas / álbumes (iTunes Search API, gratis y sin clave) ----------
@@ -489,37 +487,30 @@ async def album(id: int):
     return out
 
 
-def _resolve(q: str, secs: int):
-    with yt_dlp.YoutubeDL(ydl_opts(extract_flat=True)) as ydl:
-        info = ydl.extract_info(f"ytsearch6:{q} audio", download=False)
-    entries = [e for e in info.get("entries", []) if e and e.get("id")]
-    if not entries:
-        raise RuntimeError("sin resultados")
-    if secs:
-        best = min(entries, key=lambda e: abs((e.get("duration") or 10**6) - secs))
-        if abs((best.get("duration") or 10**6) - secs) <= max(15, secs * 0.2):
-            return best["id"]
-    return entries[0]["id"]
-
-
 @app.get("/resolve")
 async def resolve(q: str, secs: int = 0):
     """Convierte 'artista - canción' en el id de YouTube más parecido (por duración)."""
     try:
-        return {"id": await asyncio.to_thread(_resolve, q, secs)}
-    except Exception as e:
+        entries = (await _search_raw(f"{q} audio"))[:6]
+    except Exception as e:  # noqa: BLE001
         return error_response(e)
+    if secs:
+        dist = lambda e: abs((e.get("seconds") if (e.get("seconds") or 0) > 0 else 10**6) - secs)
+        best = min(entries, key=dist)
+        if dist(best) <= max(15, secs * 0.2):
+            return {"id": best["id"]}
+    return {"id": entries[0]["id"]}
 
 
 @app.get("/stream")
 async def stream(id: str):
     """Devuelve la URL directa (url) y una URL proxificada (proxy_url).
-    Las URLs de googlevideo van ligadas a la IP del servidor que las extrae,
-    por eso el reproductor usa proxy_url (el servidor reenvía los bytes con CORS)."""
+    El reproductor usa proxy_url: el servidor reenvía los bytes con CORS, así el ecualizador 3D
+    puede leer el audio real (Web Audio exige CORS) y funciona con la pantalla apagada."""
     try:
-        data = await asyncio.to_thread(_extract, id)
-    except Exception as e:
-        return error_response(e)  # incluye el mensaje real de YouTube/yt-dlp
+        data = await _extract(id)
+    except Exception as e:  # noqa: BLE001
+        return error_response(e)
     return {
         "id": id,
         "title": data["title"],
@@ -532,23 +523,27 @@ async def stream(id: str):
 
 @app.get("/proxy")
 async def proxy(id: str, request: Request, kind: str = "audio"):
+    if kind not in ("audio", "video"):
+        raise HTTPException(400, "kind debe ser audio o video")
     try:
-        data = await asyncio.to_thread(_extract, id)
-    except Exception as e:
+        data = await _extract(id)
+    except Exception as e:  # noqa: BLE001
         return error_response(e)
     target = data.get(kind)
     if not target:
         raise HTTPException(404, f"no {kind} track")
 
-    # mismas cabeceras (User-Agent, etc.) que yt-dlp usó al extraer la URL con ese cliente
-    headers = {k: v for k, v in (data.get(f"{kind}_headers") or {}).items() if k.lower() not in ("accept-encoding", "range")}
-    headers.setdefault("User-Agent", MOBILE_UA)
+    headers = {"User-Agent": UA}
     if "range" in request.headers:
         headers["Range"] = request.headers["range"]
 
-    client = httpx.AsyncClient(timeout=None, follow_redirects=True)
-    req = client.build_request("GET", target, headers=headers)
-    upstream = await client.send(req, stream=True)
+    client = httpx.AsyncClient(timeout=httpx.Timeout(15, read=None), follow_redirects=True)
+    try:
+        upstream = await client.send(client.build_request("GET", target, headers=headers), stream=True)
+    except httpx.HTTPError as e:
+        await client.aclose()
+        _cache.pop(id, None)  # la instancia que dio esta URL puede haber caído: re-extraer la próxima vez
+        return error_response(RuntimeError(f"no se pudo conectar con el flujo de {kind}: {type(e).__name__}"))
 
     if upstream.status_code >= 400:
         await upstream.aclose()
@@ -556,7 +551,7 @@ async def proxy(id: str, request: Request, kind: str = "audio"):
         _cache.pop(id, None)
         return JSONResponse(
             status_code=upstream.status_code,
-            content={"error": f"googlevideo respondió {upstream.status_code} al reenviar el {kind} (URL caducada o IP bloqueada)"},
+            content={"error": f"la instancia respondió {upstream.status_code} al reenviar el {kind} (URL caducada)"},
         )
 
     out_headers = {"Accept-Ranges": "bytes", "Access-Control-Allow-Origin": "*"}
@@ -568,6 +563,8 @@ async def proxy(id: str, request: Request, kind: str = "audio"):
         try:
             async for chunk in upstream.aiter_raw():
                 yield chunk
+        except httpx.HTTPError:
+            pass  # el cliente cortó o la instancia cerró: no es un error del servidor
         finally:
             await upstream.aclose()
             await client.aclose()

@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
-import Hero3D from './components/Hero3D.jsx'
+import { useState } from 'react'
 import Sidebar from './components/Sidebar.jsx'
+import TopBar from './components/TopBar.jsx'
+import AmbientGlow from './components/AmbientGlow.jsx'
 import SearchView from './components/SearchView.jsx'
 import ArtistsView from './components/ArtistsView.jsx'
 import LibraryView from './components/LibraryView.jsx'
@@ -12,33 +13,27 @@ import { useStore } from './store.jsx'
 export default function App() {
   const { current } = useStore()
   const [view, setView] = useState('home')
+  const [query, setQuery] = useState('')
   const [settings, setSettings] = useState(false)
-  const [navVisible, setNavVisible] = useState(false)
-
-  useEffect(() => {
-    const onScroll = () => setNavVisible(window.scrollY > window.innerHeight * 0.6)
-    onScroll()
-    window.addEventListener('scroll', onScroll, { passive: true })
-    return () => window.removeEventListener('scroll', onScroll)
-  }, [])
-
-  const goStart = () => document.getElementById('app')?.scrollIntoView({ behavior: 'smooth' })
 
   return (
-    <>
-      <Hero3D onStart={goStart} />
-      <div id="app" className="flex min-h-screen">
-        <Sidebar view={view} setView={setView} openSettings={() => setSettings(true)} visible={navVisible} />
-        <main className={`flex-1 min-w-0 px-4 md:px-8 pt-6 ${current ? 'pb-[26rem] md:pb-96' : 'pb-32'}`}>
-          {view === 'home' && <HomeView setView={setView} />}
-          {view === 'search' && <SearchView />}
-          {view === 'artists' && <ArtistsView />}
-          {view === 'favs' && <LibraryView mode="favs" />}
-          {view === 'playlists' && <LibraryView mode="playlists" />}
-        </main>
+    <div className="relative min-h-screen bg-[#09090b] text-zinc-100">
+      <AmbientGlow />
+      <div className="relative z-10 flex min-h-screen">
+        <Sidebar view={view} setView={setView} openSettings={() => setSettings(true)} />
+        <div className="min-w-0 flex-1">
+          <TopBar query={query} setQuery={setQuery} goSearch={() => setView('search')} openSettings={() => setSettings(true)} />
+          <main className={`px-4 pt-5 md:px-8 ${current ? 'pb-[30rem] md:pb-96' : 'pb-32'}`}>
+            {view === 'home' && <HomeView setView={setView} />}
+            {view === 'search' && <SearchView query={query} />}
+            {view === 'artists' && <ArtistsView />}
+            {view === 'favs' && <LibraryView mode="favs" />}
+            {view === 'playlists' && <LibraryView mode="playlists" />}
+          </main>
+        </div>
       </div>
       <PlayerBar />
       {settings && <SettingsModal onClose={() => setSettings(false)} />}
-    </>
+    </div>
   )
 }

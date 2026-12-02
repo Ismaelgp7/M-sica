@@ -1,7 +1,7 @@
 # Musica
 
-- `backend/`  → FastAPI + yt-dlp (Render.com)
-- `frontend/` → React + Vite + Tailwind + Three.js + GSAP (GitHub Pages)
+- `backend/`  → FastAPI + instancias públicas de Piped / Invidious, sin cookies (Render.com)
+- `frontend/` → React + Vite + Tailwind + Three.js (GitHub Pages)
 
 ## Local
 ```powershell
@@ -27,5 +27,17 @@ cd frontend; npm install; npm run dev     # http://localhost:5173
 5. En la app → ⚙ Ajustes → pega la URL de Render (`https://xxxx.onrender.com`) → Probar → Guardar.
 6. Móvil: abre la URL de Pages → menú del navegador → "Instalar app".
 
-Notas: Render gratis se duerme a los 15 min (primera petición ~1 min). Si YouTube bloquea la IP de
-Render ("Sign in to confirm you're not a bot") la reproducción falla; ver README de problemas conocidos.
+Notas: Render gratis se duerme a los 15 min (primera petición ~1 min).
+
+## Backend sin cookies (Piped / Invidious)
+`/search`, `/resolve` y `/stream` consultan instancias públicas de Piped y, si ninguna responde,
+de Invidious, probándolas una tras otra hasta obtener un 200 OK válido (la última que funcionó se
+prueba primero). `/proxy` reenvía el audio/vídeo con CORS, así el ecualizador 3D lee el audio real y
+la reproducción sigue con la pantalla apagada. No hace falta `cookies.txt` ni ningún Secret File.
+
+- Instancias por defecto: Piped `kavin.rocks`, `adminforge.de`, `private.coffee`, `leptons.xyz`;
+  Invidious `nadeko.net`, `datura.network`.
+- Cambiarlas sin tocar código (Render → Environment): `PIPED_INSTANCES` e `INVIDIOUS_INSTANCES`,
+  URLs separadas por comas. `INSTANCE_TIMEOUT` (segundos por instancia, 7 por defecto).
+- Las instancias públicas cambian o caen con frecuencia: abre `https://TU-APP.onrender.com/debug`
+  para ver cuáles responden desde Render y sustituye las caídas.

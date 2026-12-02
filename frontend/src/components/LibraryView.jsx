@@ -53,7 +53,7 @@ export default function LibraryView({ mode }) {
       {!selected ? (
         <div className="grid gap-3 mt-6 grid-cols-2 md:grid-cols-3 xl:grid-cols-4">
           {playlists.map((p) => (
-            <div key={p.id} className="rounded-xl bg-white/5 hover:bg-white/10 p-4 relative">
+            <div key={p.id} className="rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 p-4 relative">
               <button onClick={() => setOpen(p.id)} className="block w-full text-left">
                 <div className="aspect-square rounded-lg bg-gradient-to-br from-violet via-pink to-neon/70 flex items-center justify-center text-4xl overflow-hidden">
                   {p.tracks[0] ? <img src={p.tracks[0].thumbnail} alt="" className="w-full h-full object-cover" /> : '♪'}

@@ -4,16 +4,15 @@ import { useGet } from '../hooks.js'
 import TrackCard from './TrackCard.jsx'
 import AlbumView, { AlbumGrid } from './AlbumView.jsx'
 
-export default function SearchView() {
+export default function SearchView({ query = '' }) {
   const { backend } = useStore()
-  const [q, setQ] = useState('')
   const [results, setResults] = useState([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [picked, setPicked] = useState(null) // artista elegido manualmente
   const [album, setAlbum] = useState(null)
 
-  const term = q.trim()
+  const term = query.trim()
   const active = term.length >= 2
 
   // artistas que coinciden + discografía del primero (o del elegido)
@@ -54,13 +53,7 @@ export default function SearchView() {
 
   return (
     <div>
-      <input
-        autoFocus
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        placeholder="Busca un artista, disco o canción…"
-        className="w-full max-w-2xl rounded-full bg-white/10 px-5 py-3 outline-none focus:ring-2 ring-neon"
-      />
+      {!active && <p className="text-white/50">Escribe en el buscador de arriba (mínimo 2 letras) para encontrar artistas, discos y canciones.</p>}
 
       {/* Artistas y sus discos */}
       {active && artists.data?.length > 0 && (
@@ -70,7 +63,7 @@ export default function SearchView() {
               <button
                 key={a.id}
                 onClick={() => setPicked(a)}
-                className={`flex items-center gap-2 shrink-0 rounded-full pr-4 p-1 transition ${top?.id === a.id ? 'bg-neon text-black' : 'bg-white/10 hover:bg-white/20'}`}
+                className={`flex items-center gap-2 shrink-0 rounded-full pr-4 p-1 transition ${top?.id === a.id ? 'bg-neon text-black' : 'border border-white/10 bg-white/5 hover:bg-white/10'}`}
               >
                 {a.image ? <img src={a.image} alt="" className="w-9 h-9 rounded-full object-cover" /> : <span className="w-9 h-9" />}
                 <span className="text-sm font-semibold">{a.name}</span>

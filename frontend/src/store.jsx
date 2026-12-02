@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { useAccent } from './hooks.js'
 
 const Ctx = createContext(null)
 export const useStore = () => useContext(Ctx)
@@ -24,6 +25,9 @@ export function StoreProvider({ children }) {
   const [playlists, setPlaylists] = useLocal('mu_playlists', [])
 
   const [current, setCurrent] = useState(null)
+  const [playing, setPlaying] = useState(false)
+  // color dominante de la carátula que suena: alimenta el halo ambiental y el vinilo
+  const accent = useAccent(current?.thumbnail, current?.title, backend)
   const [queue, setQueue] = useState([])
   const queueRef = useRef([])
   queueRef.current = queue
@@ -69,7 +73,7 @@ export function StoreProvider({ children }) {
       value={{
         backend, setBackend, favs, isFav, toggleFav,
         playlists, createPlaylist, deletePlaylist, addToPlaylist, removeFromPlaylist,
-        current, queue, play, next, prev,
+        current, queue, play, next, prev, playing, setPlaying, accent,
       }}
     >
       {children}

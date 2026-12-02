@@ -2,14 +2,24 @@
 @tailwind components;
 @tailwind utilities;
 
-html, body, #root { background: #07070c; color: #f1f1f5; }
+html, body, #root { background: #09090b; color: #f4f4f5; }
 body { margin: 0; font-family: Inter, system-ui, sans-serif; overscroll-behavior-y: none; }
 ::-webkit-scrollbar { width: 8px; }
-::-webkit-scrollbar-thumb { background: #2a2a38; border-radius: 8px; }
+::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 8px; }
 
 input[type='range'] { accent-color: #00f5d4; }
-.glass { background: rgba(16, 16, 26, 0.85); backdrop-filter: blur(16px); }
+
+/* Glassmorphism oscuro: panel translúcido sobre el halo ambiental */
+.glass { background: rgba(9, 9, 11, 0.55); backdrop-filter: blur(24px) saturate(1.4); -webkit-backdrop-filter: blur(24px) saturate(1.4); }
+.panel { @apply bg-white/5 border border-white/10 backdrop-blur-xl; }
+
 .neon-text {
   background: linear-gradient(90deg, #00f5d4, #9b5cff, #ff2e93);
   -webkit-background-clip: text; background-clip: text; color: transparent;
 }
+
+/* Vinilo: gira en su propio plano (el plano ya está inclinado por el padre en perspectiva) */
+@keyframes vinyl-spin { to { transform: rotate(360deg); } }
+.vinyl-spin { animation: vinyl-spin 5s linear infinite; animation-play-state: paused; }
+.vinyl-spin.is-playing { animation-play-state: running; }
+@media (prefers-reduced-motion: reduce) { .vinyl-spin.is-playing { animation-play-state: paused; } }

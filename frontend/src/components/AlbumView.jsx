@@ -10,7 +10,7 @@ export function AlbumGrid({ albums, onOpen, row }) {
         <button
           key={al.id}
           onClick={() => onOpen(al)}
-          className={`rounded-xl p-3 bg-white/5 hover:bg-white/10 text-left transition ${row ? 'w-40 shrink-0' : ''}`}
+          className={`rounded-xl p-3 bg-white/5 hover:bg-white/10 border border-white/10 text-left transition ${row ? 'w-40 shrink-0' : ''}`}
         >
           <img src={al.cover} alt="" loading="lazy" className="w-full aspect-square rounded-lg object-cover shadow-lg" />
           <div className="mt-2 text-sm font-semibold line-clamp-2">{al.name}</div>

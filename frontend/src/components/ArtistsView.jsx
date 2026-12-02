@@ -5,7 +5,7 @@ import AlbumView, { AlbumGrid } from './AlbumView.jsx'
 
 export function ArtistCard({ a, onOpen }) {
   return (
-    <button onClick={() => onOpen(a)} className="rounded-xl p-3 bg-white/5 hover:bg-white/10 text-left transition">
+    <button onClick={() => onOpen(a)} className="rounded-xl p-3 bg-white/5 hover:bg-white/10 border border-white/10 text-left transition">
       <div className="aspect-square rounded-full overflow-hidden bg-gradient-to-br from-violet via-pink to-neon/70 flex items-center justify-center text-4xl">
         {a.image ? <img src={a.image} alt="" loading="lazy" className="w-full h-full object-cover" /> : '♪'}
       </div>
@@ -53,7 +53,7 @@ export default function ArtistsView() {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="Busca un artista o grupo…"
-            className="w-full max-w-2xl mt-4 rounded-full bg-white/10 px-5 py-3 outline-none focus:ring-2 ring-neon"
+            className="w-full max-w-2xl mt-4 rounded-full border border-white/10 bg-white/5 px-5 py-3 backdrop-blur-xl outline-none focus:ring-2 ring-neon"
           />
           {!searching && genres.data && (
             <div className="flex gap-2 mt-5 overflow-x-auto pb-2">
@@ -61,7 +61,7 @@ export default function ArtistsView() {
                 <button
                   key={n}
                   onClick={() => setGenre(n)}
-                  className={`shrink-0 px-4 py-1.5 rounded-full text-sm font-semibold transition ${g === n ? 'bg-neon text-black' : 'bg-white/10 hover:bg-white/20'}`}
+                  className={`shrink-0 px-4 py-1.5 rounded-full text-sm font-semibold transition ${g === n ? 'bg-neon text-black' : 'border border-white/10 bg-white/5 hover:bg-white/10'}`}
                 >
                   {n}
                 </button>

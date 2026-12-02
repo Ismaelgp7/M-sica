@@ -6,26 +6,21 @@ const ITEMS = [
   { id: 'playlists', label: 'Playlists', icon: '☰' },
 ]
 
-export default function Sidebar({ view, setView, openSettings, visible }) {
-  const go = (id) => {
-    setView(id)
-    document.getElementById('app')?.scrollIntoView({ behavior: 'smooth' })
-  }
-
+export default function Sidebar({ view, setView, openSettings }) {
   return (
     <>
-      {/* Escritorio: barra lateral */}
-      <aside className="hidden md:flex sticky top-0 h-screen w-60 shrink-0 flex-col gap-1 p-4 border-r border-white/10 bg-[#0a0a12]">
-        <div className="flex items-center gap-2.5 mb-6 px-2">
-          <img src="./icon.svg" alt="" className="w-9 h-9 rounded-xl" />
-          <span className="text-xl font-black neon-text">IGP Sound</span>
+      {/* Escritorio: menú lateral */}
+      <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col gap-1 border-r border-white/10 bg-white/5 p-4 backdrop-blur-xl md:flex">
+        <div className="mb-6 flex items-center gap-2.5 px-2">
+          <img src="./icon.svg" alt="" className="h-9 w-9 rounded-xl" />
+          <span className="neon-text text-xl font-black">IGP Sound</span>
         </div>
         {ITEMS.map((it) => (
           <button
             key={it.id}
-            onClick={() => go(it.id)}
-            className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition ${
-              view === it.id ? 'bg-white/10 text-neon' : 'text-white/70 hover:text-white hover:bg-white/5'
+            onClick={() => setView(it.id)}
+            className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-left transition ${
+              view === it.id ? 'border border-white/10 bg-white/10 text-neon' : 'border border-transparent text-white/70 hover:bg-white/5 hover:text-white'
             }`}
           >
             <span className="w-5 text-center text-lg">{it.icon}</span>
@@ -33,20 +28,18 @@ export default function Sidebar({ view, setView, openSettings, visible }) {
           </button>
         ))}
         <div className="flex-1" />
-        <button onClick={openSettings} className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-white/70 hover:text-white hover:bg-white/5">
+        <button onClick={openSettings} className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-white/70 hover:bg-white/5 hover:text-white">
           <span className="w-5 text-center text-lg">⚙</span> Ajustes
         </button>
       </aside>
 
-      {/* Móvil: barra inferior */}
+      {/* Móvil: menú inferior, siempre visible */}
       <nav
-        className={`md:hidden fixed bottom-0 inset-x-0 z-40 glass border-t border-white/10 flex justify-around py-2 transition-transform ${
-          visible ? 'translate-y-0' : 'translate-y-full'
-        }`}
+        className="fixed inset-x-0 bottom-0 z-40 flex justify-around border-t border-white/10 bg-[#09090b]/70 py-2 backdrop-blur-xl md:hidden"
         style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
       >
         {ITEMS.map((it) => (
-          <button key={it.id} onClick={() => go(it.id)} className={`flex flex-col items-center text-[11px] ${view === it.id ? 'text-neon' : 'text-white/60'}`}>
+          <button key={it.id} onClick={() => setView(it.id)} className={`flex flex-col items-center text-[11px] ${view === it.id ? 'text-neon' : 'text-white/60'}`}>
             <span className="text-xl leading-none">{it.icon}</span>
             {it.label}
           </button>
