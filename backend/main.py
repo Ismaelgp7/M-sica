@@ -70,8 +70,7 @@ def _load_cookies() -> Optional[str]:
 COOKIE_FILE = _load_cookies()
 
 # Clientes de YouTube. Variable YT_PLAYER_CLIENTS para cambiarlos sin tocar código.
-_default_clients = "tv_embedded,web" if COOKIE_FILE else "ios,android,tv_embedded"
-PLAYER_CLIENTS = [c.strip() for c in os.getenv("YT_PLAYER_CLIENTS", _default_clients).split(",") if c.strip()]
+PLAYER_CLIENTS = [c.strip() for c in os.getenv("YT_PLAYER_CLIENTS", "web,tv_embedded,android").split(",") if c.strip()]
 
 
 def ydl_opts(**extra) -> dict:
@@ -120,10 +119,32 @@ app.add_middleware(
 # YouTube ya no ofrece formatos combinados (video+audio): se piden dos pistas
 # (vídeo H.264 <=720p sin audio + audio m4a) y el frontend las sincroniza.
 FORMAT = (
-    "bestvideo[height<=720][vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]"
-    "/best[ext=mp4][vcodec!=none][acodec!=none]"
-    "/bestvideo[height<=720]+bestaudio/bestaudio/best"
+    "best[ext=mp4][acodec!=none][vcodec!=none]"  # 1º: vídeo+audio juntos (itag 18 y similares)
+    "/best[acodec!=none][vcodec!=none]"
+    "/bestvideo[height<=720][vcodec^=avc1]+bestaudio[ext=m4a]"  # 2º: dos pistas
+    "/bestvideo[height<=720]+bestaudio"
+    "/bestaudio"  # 3º: solo audio
+    "/best"
 )
+
+
+def _pick_manually(info: dict) -> dict:
+    """Respaldo si ningún selector de yt-dlp coincide: elige a mano entre info['formats']."""
+    fmts = [f for f in info.get("formats", []) if f.get("url") and str(f.get("protocol", "")).startswith("http")]
+    has = lambda f, k: f.get(k) not in (None, "none")
+    combined = [f for f in fmts if has(f, "vcodec") and has(f, "acodec")]
+    audio = [f for f in fmts if has(f, "acodec") and not has(f, "vcodec")]
+    video = [f for f in fmts if has(f, "vcodec") and not has(f, "acodec") and (f.get("height") or 0) <= 720]
+    audio.sort(key=lambda f: (f.get("ext") == "m4a", f.get("abr") or 0), reverse=True)
+    video.sort(key=lambda f: (str(f.get("vcodec", "")).startswith("avc1"), f.get("height") or 0), reverse=True)
+    combined.sort(key=lambda f: (f.get("ext") == "mp4", f.get("height") or 0), reverse=True)
+    if combined:
+        return {"requested_formats": [combined[0]], "title": info.get("title")}
+    if audio:
+        return {"requested_formats": ([video[0]] if video else []) + [audio[0]], "title": info.get("title")}
+    if video:
+        raise RuntimeError("YouTube solo ofrece pistas de vídeo sin audio para este vídeo")
+    raise RuntimeError("YouTube no ofrece ningún formato reproducible para este vídeo")
 
 _cache: dict[str, tuple[float, dict]] = {}
 CACHE_TTL = 60 * 60 * 3  # las URLs de YouTube caducan en ~6h
@@ -161,8 +182,13 @@ def _extract(video_id: str) -> dict:
     cached = _cache.get(video_id)
     if cached and time.time() - cached[0] < CACHE_TTL:
         return cached[1]
-    with yt_dlp.YoutubeDL(ydl_opts(format=FORMAT)) as ydl:
-        info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
+    url = f"https://www.youtube.com/watch?v={video_id}"
+    # ignore_no_formats_error: si ningún selector coincide, yt-dlp devuelve igualmente la lista
+    # completa de formatos (info["formats"]) en vez de lanzar "Requested format is not available".
+    with yt_dlp.YoutubeDL(ydl_opts(format=FORMAT, ignore_no_formats_error=True)) as ydl:
+        info = ydl.extract_info(url, download=False)
+    if not info.get("requested_formats") and not info.get("url"):
+        info = _pick_manually(info)  # nunca fallar por formato: elegir a mano el mejor disponible
     video_url = audio_url = None
     video_h = audio_h = {}
     for f in info.get("requested_formats") or [info]:
