@@ -97,8 +97,8 @@ export default function PlayerBar() {
           if (cancelled) return
         }
         const r = await fetch(`${backend}/stream?id=${ytId}`)
-        if (!r.ok) throw new Error('HTTP ' + r.status)
-        const j = await r.json()
+        const j = await r.json().catch(() => ({}))
+        if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status)
         if (cancelled) return
         streamRef.current = j
         a.crossOrigin = 'anonymous'
@@ -107,7 +107,8 @@ export default function PlayerBar() {
         ensureAudio()
         await a.play()
       } catch (e) {
-        if (!cancelled && e.name !== 'AbortError') setError('No se pudo reproducir. Revisa el servidor en Ajustes (⚙).')
+        // muestra el mensaje real del servidor (p. ej. lo que diga YouTube)
+        if (!cancelled && e.name !== 'AbortError') setError(`No se pudo reproducir: ${e.message}`)
       } finally {
         if (!cancelled) setLoading(false)
       }

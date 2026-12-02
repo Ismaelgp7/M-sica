@@ -1,4 +1,8 @@
+import base64
 import json
+import os
+import re
+import tempfile
 import time
 import asyncio
 from pathlib import Path
@@ -8,9 +12,81 @@ import httpx
 import yt_dlp
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse, Response
+from fastapi.responses import JSONResponse, StreamingResponse
 
 app = FastAPI(title="Musica backend")
+
+# ---------- Configuración de yt-dlp contra el bloqueo de IPs de datacenter ----------
+# Clientes móviles/TV de YouTube: suelen saltarse el bloqueo que sufre el cliente web en Render.
+# Se pueden cambiar sin tocar código con la variable YT_PLAYER_CLIENTS (p. ej. "mweb,tv").
+PLAYER_CLIENTS = [c.strip() for c in os.getenv("YT_PLAYER_CLIENTS", "ios,android,tv_embedded").split(",") if c.strip()]
+MOBILE_UA = os.getenv(
+    "YT_USER_AGENT",
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 "
+    "(KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1",
+)
+
+
+def _load_cookies() -> Optional[str]:
+    """Lee YOUTUBE_COOKIES (texto Netscape) o YOUTUBE_COOKIES_B64 (el mismo texto en base64,
+    más seguro porque el panel de Render puede cambiar tabuladores/saltos de línea)."""
+    raw = os.getenv("YOUTUBE_COOKIES", "")
+    b64 = os.getenv("YOUTUBE_COOKIES_B64", "")
+    if b64.strip():
+        try:
+            raw = base64.b64decode(b64).decode("utf-8")
+        except Exception:
+            print("YOUTUBE_COOKIES_B64 no es base64 válido; se ignora")
+            return None
+    raw = raw.strip().replace("\\n", "\n")
+    if not raw:
+        return None
+    if not raw.startswith("# Netscape HTTP Cookie File"):
+        raw = "# Netscape HTTP Cookie File\n" + raw
+    # yt-dlp reescribe el archivo de cookies: usar una copia en un directorio temporal
+    path = Path(tempfile.gettempdir()) / "yt_cookies.txt"
+    path.write_text(raw + "\n", encoding="utf-8")
+    print(f"Cookies de YouTube cargadas ({len(raw.splitlines())} líneas)")
+    return str(path)
+
+
+COOKIE_FILE = _load_cookies()
+
+
+def ydl_opts(**extra) -> dict:
+    opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+        "user_agent": MOBILE_UA,
+        "extractor_args": {"youtube": {"player_client": PLAYER_CLIENTS}},
+        **extra,
+    }
+    if COOKIE_FILE:
+        opts["cookiefile"] = COOKIE_FILE
+    return opts
+
+
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def clean_error(e: Exception) -> str:
+    """Mensaje real de yt-dlp, sin colores ni prefijo 'ERROR:'."""
+    msg = _ANSI.sub("", str(e)).strip()
+    return re.sub(r"^ERROR:\s*", "", msg)
+
+
+def error_response(e: Exception, status: int = 502) -> JSONResponse:
+    msg = clean_error(e)
+    return JSONResponse(
+        status_code=status,
+        content={
+            "error": msg,
+            "detail": msg,
+            "player_clients": PLAYER_CLIENTS,
+            "cookies": bool(COOKIE_FILE),
+        },
+    )
 
 app.add_middleware(
     CORSMiddleware,
@@ -25,7 +101,7 @@ app.add_middleware(
 FORMAT = (
     "bestvideo[height<=720][vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]"
     "/best[ext=mp4][vcodec!=none][acodec!=none]"
-    "/bestvideo[height<=720]+bestaudio/bestaudio"
+    "/bestvideo[height<=720]+bestaudio/bestaudio/best"
 )
 
 _cache: dict[str, tuple[float, dict]] = {}
@@ -42,8 +118,7 @@ def _fmt_duration(sec: Optional[float]) -> str:
 
 
 def _search(q: str):
-    opts = {"quiet": True, "no_warnings": True, "extract_flat": True, "skip_download": True}
-    with yt_dlp.YoutubeDL(opts) as ydl:
+    with yt_dlp.YoutubeDL(ydl_opts(extract_flat=True)) as ydl:
         info = ydl.extract_info(f"ytsearch12:{q}", download=False)
     out = []
     for e in info.get("entries", []) or []:
@@ -65,18 +140,25 @@ def _extract(video_id: str) -> dict:
     cached = _cache.get(video_id)
     if cached and time.time() - cached[0] < CACHE_TTL:
         return cached[1]
-    opts = {"quiet": True, "no_warnings": True, "format": FORMAT, "skip_download": True}
-    with yt_dlp.YoutubeDL(opts) as ydl:
+    with yt_dlp.YoutubeDL(ydl_opts(format=FORMAT)) as ydl:
         info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
     video_url = audio_url = None
+    video_h = audio_h = {}
     for f in info.get("requested_formats") or [info]:
+        # cada cliente (ios/android/tv) exige sus propias cabeceras al descargar: guardarlas
         if f.get("vcodec") not in (None, "none"):
-            video_url = f["url"]
+            video_url, video_h = f["url"], f.get("http_headers") or {}
         if f.get("acodec") not in (None, "none"):
-            audio_url = f["url"]
+            audio_url, audio_h = f["url"], f.get("http_headers") or {}
     if not audio_url:
         raise RuntimeError("no audio format")
-    data = {"audio": audio_url, "video": video_url, "title": info.get("title")}
+    data = {
+        "audio": audio_url,
+        "video": video_url,
+        "audio_headers": audio_h,
+        "video_headers": video_h,
+        "title": info.get("title"),
+    }
     _cache[video_id] = (time.time(), data)
     return data
 
@@ -93,7 +175,7 @@ async def search(q: str):
     try:
         return await asyncio.to_thread(_search, q)
     except Exception as e:
-        raise HTTPException(500, str(e))
+        return error_response(e)
 
 
 # ---------- Artistas / álbumes (iTunes Search API, gratis y sin clave) ----------
@@ -299,8 +381,7 @@ async def album(id: int):
 
 
 def _resolve(q: str, secs: int):
-    opts = {"quiet": True, "no_warnings": True, "extract_flat": True, "skip_download": True}
-    with yt_dlp.YoutubeDL(opts) as ydl:
+    with yt_dlp.YoutubeDL(ydl_opts(extract_flat=True)) as ydl:
         info = ydl.extract_info(f"ytsearch6:{q} audio", download=False)
     entries = [e for e in info.get("entries", []) if e and e.get("id")]
     if not entries:
@@ -318,7 +399,7 @@ async def resolve(q: str, secs: int = 0):
     try:
         return {"id": await asyncio.to_thread(_resolve, q, secs)}
     except Exception as e:
-        raise HTTPException(404, str(e))
+        return error_response(e)
 
 
 @app.get("/stream")
@@ -329,7 +410,7 @@ async def stream(id: str):
     try:
         data = await asyncio.to_thread(_extract, id)
     except Exception as e:
-        raise HTTPException(500, str(e))
+        return error_response(e)  # incluye el mensaje real de YouTube/yt-dlp
     return {
         "id": id,
         "title": data["title"],
@@ -345,12 +426,14 @@ async def proxy(id: str, request: Request, kind: str = "audio"):
     try:
         data = await asyncio.to_thread(_extract, id)
     except Exception as e:
-        raise HTTPException(500, str(e))
+        return error_response(e)
     target = data.get(kind)
     if not target:
         raise HTTPException(404, f"no {kind} track")
 
-    headers = {"User-Agent": "Mozilla/5.0"}
+    # mismas cabeceras (User-Agent, etc.) que yt-dlp usó al extraer la URL con ese cliente
+    headers = {k: v for k, v in (data.get(f"{kind}_headers") or {}).items() if k.lower() not in ("accept-encoding", "range")}
+    headers.setdefault("User-Agent", MOBILE_UA)
     if "range" in request.headers:
         headers["Range"] = request.headers["range"]
 
@@ -362,7 +445,10 @@ async def proxy(id: str, request: Request, kind: str = "audio"):
         await upstream.aclose()
         await client.aclose()
         _cache.pop(id, None)
-        raise HTTPException(upstream.status_code, "upstream error")
+        return JSONResponse(
+            status_code=upstream.status_code,
+            content={"error": f"googlevideo respondió {upstream.status_code} al reenviar el {kind} (URL caducada o IP bloqueada)"},
+        )
 
     out_headers = {"Accept-Ranges": "bytes", "Access-Control-Allow-Origin": "*"}
     for h in ("Content-Length", "Content-Range"):
