@@ -154,7 +154,7 @@ export default function PlayerBar() {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: current.title,
       artist: current.channel || '',
-      album: 'Musica',
+      album: 'IGP Sound',
       artwork: [{ src: current.thumbnail, sizes: '480x360', type: 'image/jpeg' }],
     })
   }, [current])

@@ -133,7 +133,7 @@ export default function Hero3D({ onStart }) {
       </Canvas>
 
       <div className="hero-text pointer-events-none absolute inset-0 flex flex-col items-center justify-end pb-24 text-center px-6">
-        <h1 className="text-5xl md:text-7xl font-black tracking-tight neon-text">MUSICA</h1>
+        <h1 className="text-5xl md:text-7xl font-black tracking-tight neon-text">IGP Sound</h1>
         <p className="mt-3 text-white/60 max-w-md">Tu música de YouTube, sin anuncios, con la pantalla apagada.</p>
         <button
           onClick={onStart}

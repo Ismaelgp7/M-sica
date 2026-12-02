@@ -16,7 +16,10 @@ export default function Sidebar({ view, setView, openSettings, visible }) {
     <>
       {/* Escritorio: barra lateral */}
       <aside className="hidden md:flex sticky top-0 h-screen w-60 shrink-0 flex-col gap-1 p-4 border-r border-white/10 bg-[#0a0a12]">
-        <div className="text-2xl font-black neon-text mb-6 px-2">MUSICA</div>
+        <div className="flex items-center gap-2.5 mb-6 px-2">
+          <img src="./icon.svg" alt="" className="w-9 h-9 rounded-xl" />
+          <span className="text-xl font-black neon-text">IGP Sound</span>
+        </div>
         {ITEMS.map((it) => (
           <button
             key={it.id}

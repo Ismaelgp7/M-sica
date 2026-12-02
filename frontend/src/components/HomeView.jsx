@@ -5,8 +5,11 @@ export default function HomeView({ setView }) {
   const { favs, playlists } = useStore()
   return (
     <div>
-      <h1 className="text-3xl font-bold">Inicio</h1>
-      <p className="text-white/60 mt-1">Busca una canción para empezar, o vuelve a tus favoritos.</p>
+      <div className="flex items-center gap-3">
+        <img src="./icon.svg" alt="" className="w-12 h-12 rounded-2xl" />
+        <h1 className="text-3xl font-black neon-text">IGP Sound</h1>
+      </div>
+      <p className="text-white/60 mt-3">Busca una canción para empezar, o vuelve a tus favoritos.</p>
       <div className="flex gap-3 mt-5 flex-wrap">
         <button onClick={() => setView('search')} className="px-5 py-2.5 rounded-full bg-neon text-black font-semibold">⌕ Buscar música</button>
         <button onClick={() => setView('playlists')} className="px-5 py-2.5 rounded-full bg-white/10">☰ {playlists.length} playlists</button>

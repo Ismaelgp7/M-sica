@@ -1,1 +1,93 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" fill="#07070c"/><circle cx="256" cy="256" r="190" fill="#111" stroke="#00f5d4" stroke-width="12"/><circle cx="256" cy="256" r="120" fill="none" stroke="#ff2e93" stroke-width="6"/><circle cx="256" cy="256" r="60" fill="#9b5cff"/><circle cx="256" cy="256" r="10" fill="#07070c"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>IGP Sound</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#09090b"/>
+      <stop offset="1" stop-color="#18181b"/>
+    </linearGradient>
+    <linearGradient id="neon" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#06b6d4"/>
+      <stop offset="1" stop-color="#ec4899"/>
+    </linearGradient>
+    <radialGradient id="vinyl" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#1c1c21"/>
+      <stop offset="0.65" stop-color="#101013"/>
+      <stop offset="1" stop-color="#050506"/>
+    </radialGradient>
+    <radialGradient id="sheen" cx="256" cy="256" r="190" gradientUnits="userSpaceOnUse">
+      <stop offset="0.3" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0.2"/>
+    </radialGradient>
+    <linearGradient id="label" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1b1b20"/>
+      <stop offset="1" stop-color="#09090b"/>
+    </linearGradient>
+    <linearGradient id="wave" x1="206" y1="0" x2="306" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#06b6d4"/>
+      <stop offset="1" stop-color="#ec4899"/>
+    </linearGradient>
+    <clipPath id="disc"><circle cx="256" cy="256" r="190"/></clipPath>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="9"/>
+    </filter>
+    <filter id="glowSm" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="3.5"/>
+    </filter>
+  </defs>
+
+  <rect id="bgrect" width="512" height="512" rx="112" fill="url(#bg)"/>
+
+  <g id="art">
+    <!-- anillo neón exterior (resplandor + trazo nítido) -->
+    <circle cx="256" cy="256" r="204" fill="none" stroke="url(#neon)" stroke-width="16" opacity="0.75" filter="url(#glow)"/>
+    <circle cx="256" cy="256" r="204" fill="none" stroke="url(#neon)" stroke-width="12"/>
+
+    <!-- vinilo -->
+    <circle cx="256" cy="256" r="190" fill="url(#vinyl)"/>
+    <g clip-path="url(#disc)">
+      <!-- surcos sutiles -->
+      <g fill="none" stroke="#fff" stroke-width="1.2">
+        <circle cx="256" cy="256" r="184" opacity="0.10"/>
+        <circle cx="256" cy="256" r="176" opacity="0.05"/>
+        <circle cx="256" cy="256" r="168" opacity="0.07"/>
+        <circle cx="256" cy="256" r="160" opacity="0.04"/>
+        <circle cx="256" cy="256" r="152" opacity="0.07"/>
+        <circle cx="256" cy="256" r="145" opacity="0.04"/>
+        <circle cx="256" cy="256" r="138" opacity="0.06"/>
+        <circle cx="256" cy="256" r="131" opacity="0.04"/>
+      </g>
+      <!-- reflejos de luz -->
+      <path d="M256 256 L411.6 147 A190 190 0 0 0 336.3 83.8 Z" fill="url(#sheen)"/>
+      <path d="M256 256 L100.4 365 A190 190 0 0 0 175.7 428.2 Z" fill="url(#sheen)"/>
+    </g>
+    <circle cx="256" cy="256" r="190" fill="none" stroke="#fff" stroke-opacity="0.14" stroke-width="1.5"/>
+
+    <!-- etiqueta central -->
+    <circle cx="256" cy="256" r="118" fill="url(#label)"/>
+    <circle cx="256" cy="256" r="118" fill="none" stroke="url(#neon)" stroke-width="2.5" opacity="0.8"/>
+
+    <g transform="translate(0 -12)">
+      <!-- IGP: letras geométricas gruesas dibujadas como trazos (no dependen de fuentes) -->
+      <g fill="none" stroke="#fff" stroke-width="16" transform="translate(-15 0)">
+        <g opacity="0.55" filter="url(#glowSm)" stroke-linejoin="round">
+          <path d="M196 222V282"/>
+          <path d="M274 239.4A22 22 0 1 0 278 252L258 252"/>
+          <path d="M316 222V282M316 230H334A14 14 0 0 1 334 258H316"/>
+        </g>
+        <path d="M196 222V282"/>
+        <path d="M274 239.4A22 22 0 1 0 278 252L258 252"/>
+        <path d="M316 222V282M316 230H334A14 14 0 0 1 334 258H316"/>
+      </g>
+      <!-- pequeña onda sonora -->
+      <g stroke="url(#wave)" stroke-width="6" stroke-linecap="round">
+        <path d="M214 310V314"/>
+        <path d="M228 305V319"/>
+        <path d="M242 297V327"/>
+        <path d="M256 291V333"/>
+        <path d="M270 297V327"/>
+        <path d="M284 305V319"/>
+        <path d="M298 310V314"/>
+      </g>
+    </g>
+  </g>
+</svg>

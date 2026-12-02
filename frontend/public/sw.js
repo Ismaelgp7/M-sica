@@ -1,5 +1,5 @@
 // Service worker mínimo (necesario para que el navegador ofrezca "Instalar app")
-const CACHE = 'musica-shell-v1'
+const CACHE = 'igp-sound-shell-v1'
 self.addEventListener('install', (e) => self.skipWaiting())
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()))
 self.addEventListener('fetch', (e) => {
