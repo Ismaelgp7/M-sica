@@ -6,16 +6,15 @@ const ITEMS = [
   { id: 'playlists', label: 'Playlists', icon: '☰' },
 ]
 
-export default function Sidebar({ view, setView, openSettings, visible }) {
+export default function Sidebar({ view, setView, openSettings }) {
   const go = (id) => {
     setView(id)
-    document.getElementById('app')?.scrollIntoView({ behavior: 'smooth' })
   }
 
   return (
     <>
       {/* Escritorio: barra lateral */}
-      <aside className="hidden md:flex sticky top-0 h-screen w-60 shrink-0 flex-col gap-1 p-4 border-r border-white/10 bg-[#0a0a12]">
+      <aside className="hidden md:flex sticky top-0 h-screen w-60 shrink-0 flex-col gap-1 p-4 border-r glass">
         <div className="flex items-center gap-2.5 mb-6 px-2">
           <img src="./icon.svg" alt="" className="w-9 h-9 rounded-xl" />
           <span className="text-xl font-black neon-text">IGP Sound</span>
@@ -40,9 +39,7 @@ export default function Sidebar({ view, setView, openSettings, visible }) {
 
       {/* Móvil: barra inferior */}
       <nav
-        className={`md:hidden fixed bottom-0 inset-x-0 z-40 glass border-t border-white/10 flex justify-around py-2 transition-transform ${
-          visible ? 'translate-y-0' : 'translate-y-full'
-        }`}
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 glass border-t flex justify-around py-2"
         style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
       >
         {ITEMS.map((it) => (

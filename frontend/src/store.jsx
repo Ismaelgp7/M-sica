@@ -25,6 +25,7 @@ export function StoreProvider({ children }) {
 
   const [current, setCurrent] = useState(null)
   const [queue, setQueue] = useState([])
+  const [playing, setPlaying] = useState(false)
   const queueRef = useRef([])
   queueRef.current = queue
 
@@ -69,7 +70,7 @@ export function StoreProvider({ children }) {
       value={{
         backend, setBackend, favs, isFav, toggleFav,
         playlists, createPlaylist, deletePlaylist, addToPlaylist, removeFromPlaylist,
-        current, queue, play, next, prev,
+        current, queue, play, next, prev, playing, setPlaying,
       }}
     >
       {children}

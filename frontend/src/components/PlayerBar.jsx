@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useStore } from '../store.jsx'
 import Equalizer3D from './Equalizer3D.jsx'
+import { useCoverColor } from '../useCoverColor.js'
 
 const fmt = (s) => {
   if (!isFinite(s)) return '0:00'
@@ -14,7 +15,8 @@ const fmt = (s) => {
  *  - <video>  = pista de vídeo muda, sincronizada con el audio (solo se descarga en Modo Vídeo)
  */
 export default function PlayerBar() {
-  const { current, backend, next, prev, isFav, toggleFav } = useStore()
+  const { current, backend, next, prev, isFav, toggleFav, playing, setPlaying } = useStore()
+  const halo = useCoverColor(backend, current?.thumbnail)
   const audioRef = useRef(null)
   const videoRef = useRef(null)
   const audioCtxRef = useRef(null)
@@ -23,7 +25,6 @@ export default function PlayerBar() {
 
   const [mode, setMode] = useState(() => localStorage.getItem('mu_mode') || 'video')
   const [streamTick, setStreamTick] = useState(0)
-  const [playing, setPlaying] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [time, setTime] = useState(0)
@@ -193,8 +194,15 @@ export default function PlayerBar() {
 
   return (
     <div
-      className={`fixed inset-x-0 z-50 bottom-[3.9rem] md:bottom-0 md:left-60 glass border-t border-white/10 ${current ? '' : 'hidden'}`}
+      className={`fixed inset-x-0 z-50 bottom-[3.9rem] md:bottom-0 md:left-60 ${current ? '' : 'hidden'}`}
     >
+      {/* halo ambiental detrás del reproductor, con el color de la carátula */}
+      <div
+        aria-hidden
+        className={`pointer-events-none absolute -inset-x-4 -top-16 bottom-0 blur-3xl transition-all duration-1000 ${playing ? 'opacity-70' : 'opacity-35'}`}
+        style={{ background: `radial-gradient(ellipse at 50% 70%, rgb(${halo}), transparent 70%)` }}
+      />
+      <div className="relative glass border-t">
       <audio
         ref={audioRef}
         preload="auto"
@@ -292,6 +300,7 @@ export default function PlayerBar() {
             {videoMode ? '🎬 Vídeo' : '🎧 Audio'}
           </button>
         </div>
+      </div>
       </div>
     </div>
   )

@@ -6,7 +6,7 @@ export default function TrackCard({ track, list, onRemove }) {
   const active = current?.id === track.id
 
   return (
-    <div className={`relative group rounded-xl p-3 bg-white/5 hover:bg-white/10 transition ${active ? 'ring-1 ring-neon' : ''}`}>
+    <div className={`relative group rounded-2xl p-3 glass border hover:bg-white/10 transition ${active ? 'ring-1 ring-neon' : ''}`}>
       <button onClick={() => play(track, list)} className="block w-full text-left">
         <div className="relative aspect-video rounded-lg overflow-hidden bg-black">
           <img src={track.thumbnail} alt="" loading="lazy" className="w-full h-full object-cover" />

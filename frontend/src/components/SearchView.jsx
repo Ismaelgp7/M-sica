@@ -4,9 +4,8 @@ import { useGet } from '../hooks.js'
 import TrackCard from './TrackCard.jsx'
 import AlbumView, { AlbumGrid } from './AlbumView.jsx'
 
-export default function SearchView() {
+export default function SearchView({ q }) {
   const { backend } = useStore()
-  const [q, setQ] = useState('')
   const [results, setResults] = useState([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -48,19 +47,13 @@ export default function SearchView() {
     }
   }, [term, active, backend])
 
-  useEffect(() => setPicked(null), [term])
+  useEffect(() => { setPicked(null); setAlbum(null) }, [term])
 
   if (album) return <AlbumView album={album} onBack={() => setAlbum(null)} />
 
   return (
     <div>
-      <input
-        autoFocus
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        placeholder="Busca un artista, disco o canción…"
-        className="w-full max-w-2xl rounded-full bg-white/10 px-5 py-3 outline-none focus:ring-2 ring-neon"
-      />
+      {!active && <p className="text-white/50">Escribe arriba al menos dos letras.</p>}
 
       {/* Artistas y sus discos */}
       {active && artists.data?.length > 0 && (

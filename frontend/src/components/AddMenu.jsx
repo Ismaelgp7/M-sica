@@ -18,7 +18,7 @@ export default function AddMenu({ track }) {
         +
       </button>
       {open && (
-        <div className="absolute z-30 left-0 bottom-full mb-1 w-52 glass border border-white/10 rounded-xl p-1 shadow-xl">
+        <div className="absolute z-30 left-0 bottom-full mb-1 w-52 bg-zinc-900/90 backdrop-blur-xl border border-white/10 rounded-xl p-1 shadow-xl">
           {playlists.map((p) => (
             <button
               key={p.id}
