@@ -1,5 +1,6 @@
 import { useStore } from '../store.jsx'
 import { useGet } from '../hooks.js'
+import { api } from '../youtubeNative.js'
 import AddMenu from './AddMenu.jsx'
 
 // Cuadrícula (o fila deslizable) de discos
@@ -23,8 +24,8 @@ export function AlbumGrid({ albums, onOpen, row }) {
 
 // Canciones de un disco
 export default function AlbumView({ album, onBack }) {
-  const { backend, play, current, isFav, toggleFav } = useStore()
-  const tracks = useGet(`${backend}/album?id=${album.id}`, [album.id, backend], 0)
+  const { play, current, isFav, toggleFav } = useStore()
+  const tracks = useGet(() => api.album(album.id), [album.id], 0)
 
   return (
     <div>

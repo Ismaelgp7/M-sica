@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { getMode, isNative } from './youtubeNative.js'
 
 const Ctx = createContext(null)
 export const useStore = () => useContext(Ctx)
@@ -19,7 +20,7 @@ function useLocal(key, initial) {
 const slim = (t) => ({ id: t.id, title: t.title, channel: t.channel, duration: t.duration, thumbnail: t.thumbnail, query: t.query, seconds: t.seconds })
 
 export function StoreProvider({ children }) {
-  const [backend, setBackend] = useLocal('mu_backend', 'http://localhost:8000')
+  const [backend, setBackend] = useLocal('mu_backend', '')
   const [favs, setFavs] = useLocal('mu_favs', [])
   const [playlists, setPlaylists] = useLocal('mu_playlists', [])
   const [dmPlayer, setDmPlayer] = useLocal('mu_dm_player', '')
@@ -28,6 +29,13 @@ export function StoreProvider({ children }) {
   const [current, setCurrent] = useState(null)
   const [queue, setQueue] = useState([])
   const [playing, setPlaying] = useState(false)
+  // 'native' | 'backend' | 'embed' (null mientras se comprueba el backend)
+  const [mode, setMode] = useState(isNative ? 'native' : null)
+  useEffect(() => {
+    let cancelled = false
+    getMode().then((m) => !cancelled && setMode(m))
+    return () => { cancelled = true }
+  }, [backend])
   const queueRef = useRef([])
   queueRef.current = queue
 
@@ -70,7 +78,7 @@ export function StoreProvider({ children }) {
   return (
     <Ctx.Provider
       value={{
-        backend, setBackend, dmPlayer, setDmPlayer, lastPlayed, setLastPlayed, favs, isFav, toggleFav,
+        backend, setBackend, mode, dmPlayer, setDmPlayer, lastPlayed, setLastPlayed, favs, isFav, toggleFav,
         playlists, createPlaylist, deletePlaylist, addToPlaylist, removeFromPlaylist,
         current, queue, play, next, prev, playing, setPlaying,
       }}

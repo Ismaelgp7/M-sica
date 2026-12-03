@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
+import { api } from './youtubeNative.js'
 
 const DEFAULT = '139, 92, 246'
 
 // Color dominante (el más vivo) de la carátula, como "r, g, b".
-// La imagen se pide a través del backend (/cover) porque hace falta CORS para leer sus píxeles.
+// Para leer sus píxeles la imagen tiene que llegar con CORS o como datos (ver api.cover).
 export function useCoverColor(backend, url) {
   const [color, setColor] = useState(DEFAULT)
 
@@ -39,7 +40,9 @@ export function useCoverColor(backend, url) {
       }
     }
     img.onerror = () => !cancelled && setColor(DEFAULT)
-    img.src = `${backend}/cover?url=${encodeURIComponent(url)}`
+    api.cover(url)
+      .then((src) => { if (!cancelled) img.src = src })
+      .catch(() => !cancelled && setColor(DEFAULT))
     return () => { cancelled = true }
   }, [backend, url])
 

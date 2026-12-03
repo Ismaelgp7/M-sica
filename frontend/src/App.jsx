@@ -5,6 +5,7 @@ import ArtistsView from './components/ArtistsView.jsx'
 import LibraryView from './components/LibraryView.jsx'
 import HomeView from './components/HomeView.jsx'
 import SettingsModal from './components/SettingsModal.jsx'
+import { isNative } from './youtubeNative.js'
 import PlayerBar from './components/PlayerBar.jsx'
 import { useStore } from './store.jsx'
 
@@ -48,7 +49,7 @@ export default function App() {
         </main>
       </div>
       <PlayerBar />
-      {settings && <SettingsModal onClose={() => setSettings(false)} />}
+      {settings && !isNative && <SettingsModal onClose={() => setSettings(false)} />}
     </>
   )
 }

@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { useStore } from '../store.jsx'
 import { useGet } from '../hooks.js'
+import { api } from '../youtubeNative.js'
 import TrackCard from './TrackCard.jsx'
 import AlbumView, { AlbumGrid } from './AlbumView.jsx'
 
 export default function SearchView({ q }) {
-  const { backend } = useStore()
+  const { backend, mode } = useStore()
   const [results, setResults] = useState([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -16,36 +17,35 @@ export default function SearchView({ q }) {
   const active = term.length >= 2
 
   // artistas que coinciden + discografía del primero (o del elegido)
-  const artists = useGet(active ? `${backend}/artists?q=${encodeURIComponent(term)}` : null, [term, backend], 500)
+  const artists = useGet(active ? () => api.artists(term) : null, [term], 500)
   const top = picked && artists.data?.some((a) => a.id === picked.id) ? picked : artists.data?.[0]
-  const albums = useGet(top ? `${backend}/albums?id=${top.id}` : null, [top?.id, backend], 0)
+  const albums = useGet(top ? () => api.albums(top.id) : null, [top?.id], 0)
 
-  // vídeos de YouTube (tiempo real con debounce)
+  // canciones (tiempo real con debounce)
   useEffect(() => {
     if (!active) {
       setResults([])
       setError('')
       return
     }
-    const ctrl = new AbortController()
+    let cancelled = false
     const t = setTimeout(async () => {
       setLoading(true)
       setError('')
       try {
-        const r = await fetch(`${backend}/search?q=${encodeURIComponent(term)}`, { signal: ctrl.signal })
-        if (!r.ok) throw new Error('HTTP ' + r.status)
-        setResults(await r.json())
+        const list = await api.search(term)
+        if (!cancelled) setResults(list)
       } catch (e) {
-        if (e.name !== 'AbortError') setError('No se pudo buscar. Revisa la URL del servidor en Ajustes (⚙).')
+        if (!cancelled) { setResults([]); setError(e.message) }
       } finally {
-        if (!ctrl.signal.aborted) setLoading(false)
+        if (!cancelled) setLoading(false)
       }
     }, 600)
     return () => {
+      cancelled = true
       clearTimeout(t)
-      ctrl.abort()
     }
-  }, [term, active, backend])
+  }, [term, active, backend, mode])
 
   useEffect(() => { setPicked(null); setAlbum(null) }, [term])
 
@@ -81,7 +81,7 @@ export default function SearchView({ q }) {
         </section>
       )}
 
-      {/* Resultados de YouTube */}
+      {/* Resultados de YouTube Music */}
       {active && (
         <h2 className="text-xl font-bold mt-6">Canciones</h2>
       )}

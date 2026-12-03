@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">IGP Sound</string>
+    <string name="title_activity_main">IGP Sound</string>
+    <string name="package_name">com.igpsound.app</string>
+    <string name="custom_url_scheme">com.igpsound.app</string>
+</resources>

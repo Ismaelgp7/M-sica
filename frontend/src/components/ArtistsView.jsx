@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { useStore } from '../store.jsx'
 import { useGet } from '../hooks.js'
+import { api } from '../youtubeNative.js'
 import AlbumView, { AlbumGrid } from './AlbumView.jsx'
 
 export function ArtistCard({ a, onOpen }) {
@@ -16,18 +16,17 @@ export function ArtistCard({ a, onOpen }) {
 }
 
 export default function ArtistsView() {
-  const { backend } = useStore()
   const [q, setQ] = useState('')
   const [artist, setArtist] = useState(null)
   const [album, setAlbum] = useState(null)
 
   const searching = q.trim().length >= 2
-  const genres = useGet(`${backend}/genres`, [backend], 0)
+  const genres = useGet(api.genres, [], 0)
   const [genre, setGenre] = useState('')
   const g = genre || genres.data?.[0] || ''
-  const featured = useGet(!artist && !searching && g ? `${backend}/featured?genre=${encodeURIComponent(g)}` : null, [artist, searching, backend, g], 0)
-  const found = useGet(!artist && searching ? `${backend}/artists?q=${encodeURIComponent(q.trim())}` : null, [q, artist, backend])
-  const albums = useGet(artist && !album ? `${backend}/albums?id=${artist.id}` : null, [artist, album, backend], 0)
+  const featured = useGet(!artist && !searching && g ? () => api.featured(g) : null, [artist, searching, g], 0)
+  const found = useGet(!artist && searching ? () => api.artists(q.trim()) : null, [q, artist])
+  const albums = useGet(artist && !album ? () => api.albums(artist.id) : null, [artist, album], 0)
 
   const list = searching ? found : featured
 

@@ -2,10 +2,11 @@ import { useStore } from '../store.jsx'
 import TrackCard from './TrackCard.jsx'
 import VinylCard from './VinylCard.jsx'
 import { useGet } from '../hooks.js'
+import { api } from '../youtubeNative.js'
 
 export default function HomeView({ setView }) {
   const { favs, playlists, lastPlayed, backend } = useStore()
-  const recs = useGet(lastPlayed ? `${backend}/recommend?id=${lastPlayed.id}` : null, [lastPlayed?.id, backend], 0)
+  const recs = useGet(lastPlayed ? () => api.recommend(lastPlayed.id) : null, [lastPlayed?.id, backend], 0)
   return (
     <div>
       <div className="flex items-center gap-3">

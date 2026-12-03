@@ -1,0 +1,6 @@
+{
+  "appId": "com.igpsound.app",
+  "appName": "IGP Sound",
+  "webDir": "dist",
+  "backgroundColor": "#09090b"
+}

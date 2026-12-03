@@ -10,6 +10,9 @@
     "deploy": "npm run build && gh-pages -d dist"
   },
   "dependencies": {
+    "@capacitor/android": "^6.2.4",
+    "@capacitor/core": "^6.2.4",
+    "@jofr/capacitor-media-session": "^4.0.0",
     "@react-three/drei": "9.99.0",
     "@react-three/fiber": "8.15.19",
     "react": "18.3.1",
@@ -17,6 +20,7 @@
     "three": "0.160.1"
   },
   "devDependencies": {
+    "@capacitor/cli": "^6.2.4",
     "@vitejs/plugin-react": "4.3.1",
     "autoprefixer": "10.4.20",
     "gh-pages": "6.1.1",
