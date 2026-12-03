@@ -2,8 +2,8 @@
  * Acceso a la música según dónde se ejecute la app:
  *  - 'native'  (APK): CapacitorHttp directo a YouTube Music desde la IP del móvil. Sin servidores.
  *  - 'backend' (web): el backend FastAPI, si hay una URL guardada en Ajustes y responde.
- *  - 'embed'   (web): sin backend; reproductor embebido de YouTube. El navegador no puede
- *                     llamar a la API de YouTube (CORS), así que no hay búsqueda de canciones.
+ *  - 'embed'   (web): sin backend; busca en instancias públicas de Piped/Invidious (el navegador
+ *                     no puede llamar a YouTube por CORS) y reproduce con el reproductor embebido.
  * Artistas y discos salen de iTunes, que sí permite llamadas desde el navegador.
  */
 import { Capacitor, CapacitorHttp } from '@capacitor/core'
@@ -350,10 +350,10 @@ const match = (wanted, found) => {
 }
 
 // 'Artista - Canción' -> id de YouTube Music (por título y duración)
-async function ytResolve(q, secs) {
+async function ytResolve(q, secs, search = ytSearch) {
   const [artist, ...rest] = q.split(' - ')
   const wanted = words(rest.join(' - ') || artist)
-  const found = await ytSearch(q.replace(' - ', ' '), 10)
+  const found = await search(q.replace(' - ', ' '), 10)
   const good = found.find((t) => match(wanted, t.title) >= 0.5 && (!secs || Math.abs(t.seconds - secs) <= Math.max(15, secs * 0.2)))
   if (!good) throw new Error('no se encontró esta canción en YouTube Music')
   return good.id
@@ -377,10 +377,68 @@ async function dailymotion(q, secs) {
 }
 
 // ---------- web sin backend ----------
+// Buscadores públicos de terceros: van y vienen, así que se prueban en orden hasta que uno
+// responda. Las primeras funcionaban con CORS en diciembre de 2026; las dos últimas, de reserva.
+const INSTANCES = [
+  ['piped', 'https://api.piped.private.coffee'],
+  ['piped', 'https://pipedapi.ducks.party'],
+  ['invidious', 'https://yt.chocolatemoo53.com'],
+  ['piped', 'https://pipedapi.kavin.rocks'],
+  ['invidious', 'https://inv.nadeko.net'],
+]
+let preferred = 0 // la última que respondió
+
+// Piped sirve las carátulas a través de su proxy: se recupera la original de Google
+function pipedCover(thumb, id) {
+  try {
+    const u = new URL(thumb)
+    const host = u.searchParams.get('host') || ''
+    if (host.endsWith('.googleusercontent.com')) return bigCover(`https://${host}${u.pathname}`, id)
+  } catch {}
+  return bigCover(null, id)
+}
+
+async function instanceSearch([kind, base], q) {
+  const get = async (path) => {
+    const r = await fetch(base + path, { signal: AbortSignal.timeout(6000) })
+    if (!r.ok) throw new Error('HTTP ' + r.status)
+    return r.json()
+  }
+  const item = (id, title, channel, secs, thumbnail) =>
+    ({ id, title, channel, duration: fmtDuration(secs), seconds: secs, thumbnail })
+  if (kind === 'invidious') {
+    const list = await get(`/api/v1/search?q=${encodeURIComponent(q)}&type=video`)
+    return list
+      .filter((x) => x.videoId && x.lengthSeconds > 0)
+      .map((x) => item(x.videoId, x.title, x.author, x.lengthSeconds, bigCover(null, x.videoId)))
+  }
+  // primero solo canciones de YouTube Music; si no hay, vídeos
+  for (const filter of ['music_songs', 'videos']) {
+    const found = ((await get(`/search?q=${encodeURIComponent(q)}&filter=${filter}`)).items || [])
+      .map((x) => ({ ...x, id: (x.url || '').split('v=')[1] }))
+      .filter((x) => x.id && isYtId(x.id) && x.duration > 0)
+      .map((x) => item(x.id, x.title, x.uploaderName, x.duration, pipedCover(x.thumbnail, x.id)))
+    if (found.length) return found
+  }
+  return []
+}
+
+async function publicSearch(q, n = 12) {
+  for (let k = 0; k < INSTANCES.length; k++) {
+    const i = (preferred + k) % INSTANCES.length
+    try {
+      const found = await instanceSearch(INSTANCES[i], q)
+      if (found.length) {
+        preferred = i
+        return found.slice(0, n)
+      }
+    } catch {}
+  }
+  throw new Error('ningún buscador público responde ahora. Prueba más tarde, pega un enlace de YouTube o configura tu backend en Ajustes (⚙).')
+}
+
 const linkId = (text) =>
   (text.trim().match(/(?:youtu\.be\/|[?&]v=|\/shorts\/|\/embed\/)([A-Za-z0-9_-]{11})/) || [])[1]
-
-const NO_SEARCH = 'Sin backend, el navegador no puede buscar canciones. Pega un enlace de YouTube, o guarda la URL de tu backend en Ajustes (⚙). En la app de Android la búsqueda funciona directa.'
 
 // ---------- API que usa la interfaz ----------
 export const api = {
@@ -389,7 +447,7 @@ export const api = {
     if (mode === 'native') return ytSearch(q)
     if (mode === 'backend') return fromBackend(`/search?q=${encodeURIComponent(q)}`)
     const id = linkId(q)
-    if (!id) throw new Error(NO_SEARCH)
+    if (!id) return publicSearch(q)
     return [{ id, title: 'Vídeo de YouTube', channel: id, duration: '', seconds: 0, thumbnail: bigCover(null, id) }]
   },
 
@@ -407,7 +465,7 @@ export const api = {
     const mode = await getMode()
     if (mode === 'native') return ytResolve(q, track.seconds || 0)
     if (mode === 'backend') return (await fromBackend(`/resolve?q=${encodeURIComponent(q)}&secs=${track.seconds || 0}`)).id
-    throw new Error('para canciones de discos hace falta la app de Android o un backend')
+    return ytResolve(q, track.seconds || 0, publicSearch)
   },
 
   // URL reproducible en <audio> (no se usa en modo 'embed')

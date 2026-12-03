@@ -30,7 +30,7 @@ export default function SettingsModal({ onClose }) {
     <div className="fixed inset-0 z-[60] bg-black/70 flex items-center justify-center p-4" onClick={onClose}>
       <div className="bg-zinc-900/80 backdrop-blur-xl w-full max-w-md rounded-2xl border border-white/10 p-6" onClick={(e) => e.stopPropagation()}>
         <h2 className="text-xl font-bold mb-1">Ajustes</h2>
-        <p className="text-sm text-white/60 mb-4">URL de tu servidor backend (opcional). Sin ella, la web usa el reproductor de YouTube.</p>
+        <p className="text-sm text-white/60 mb-4">URL de tu servidor backend (opcional). Sin ella, la web busca en servidores públicos y usa el reproductor de YouTube.</p>
         <input
           value={url}
           onChange={(e) => setUrl(e.target.value)}

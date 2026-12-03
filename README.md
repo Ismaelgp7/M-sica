@@ -7,7 +7,7 @@
 |---|---|
 | APK de Android | Directo a YouTube Music desde el móvil (`CapacitorHttp`), sin servidores |
 | Web con URL de backend en Ajustes | A través del backend |
-| Web sin backend | Reproductor embebido de YouTube: enlaces pegados y canciones guardadas, sin búsqueda de canciones |
+| Web sin backend | Búsqueda en instancias públicas de Piped/Invidious (`INSTANCES` en `youtubeNative.js`) y reproductor embebido de YouTube |
 
 ## Conseguir el APK
 1. Sube los cambios a `main` (`git add -A; git commit -m "app Android"; git push`).
