@@ -22,6 +22,8 @@ export function StoreProvider({ children }) {
   const [backend, setBackend] = useLocal('mu_backend', 'http://localhost:8000')
   const [favs, setFavs] = useLocal('mu_favs', [])
   const [playlists, setPlaylists] = useLocal('mu_playlists', [])
+  const [dmPlayer, setDmPlayer] = useLocal('mu_dm_player', '')
+  const [lastPlayed, setLastPlayed] = useLocal('mu_last', null)
 
   const [current, setCurrent] = useState(null)
   const [queue, setQueue] = useState([])
@@ -68,7 +70,7 @@ export function StoreProvider({ children }) {
   return (
     <Ctx.Provider
       value={{
-        backend, setBackend, favs, isFav, toggleFav,
+        backend, setBackend, dmPlayer, setDmPlayer, lastPlayed, setLastPlayed, favs, isFav, toggleFav,
         playlists, createPlaylist, deletePlaylist, addToPlaylist, removeFromPlaylist,
         current, queue, play, next, prev, playing, setPlaying,
       }}

@@ -8,7 +8,7 @@ export default function TrackCard({ track, list, onRemove }) {
   return (
     <div className={`relative group rounded-2xl p-3 glass border hover:bg-white/10 transition ${active ? 'ring-1 ring-neon' : ''}`}>
       <button onClick={() => play(track, list)} className="block w-full text-left">
-        <div className="relative aspect-video rounded-lg overflow-hidden bg-black">
+        <div className="relative aspect-square rounded-lg overflow-hidden bg-black">
           <img src={track.thumbnail} alt="" loading="lazy" className="w-full h-full object-cover" />
           {track.duration && (
             <span className="absolute bottom-1 right-1 text-[11px] bg-black/80 px-1.5 rounded">{track.duration}</span>

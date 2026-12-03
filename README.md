@@ -1,7 +1,7 @@
-# Musica
+# IGP Sound
 
-- `backend/`  → FastAPI + yt-dlp (Render.com)
-- `frontend/` → React + Vite + Tailwind + Three.js + GSAP (GitHub Pages)
+- `backend/`  → FastAPI + YouTube Music (ytmusicapi) + yt-dlp + generador de PO Token (bgutil). Sin cookies.
+- `frontend/` → React + Vite + Tailwind + Three.js (GitHub Pages)
 
 ## Local
 ```powershell
@@ -9,23 +9,19 @@ cd backend; python -m venv .venv; .venv\Scripts\python -m pip install -r require
 .venv\Scripts\python -m uvicorn main:app --port 8000
 cd frontend; npm install; npm run dev     # http://localhost:5173
 ```
+El generador de PO Token es opcional en local. Para usarlo (Node 22+):
+```powershell
+git clone --depth 1 --branch 2.0.2 https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git
+cd bgutil-ytdlp-pot-provider\server; npm ci; npx tsc; node build/main.js --host 127.0.0.1
+```
 
-## Publicar (un solo repo con todo)
-1. Instala git y crea un repo vacío en GitHub (p. ej. `musica`).
-2. Desde la carpeta `Musica`:
-   ```powershell
-   git init; git add .; git commit -m "musica"; git branch -M main
-   git remote add origin https://github.com/TU_USUARIO/musica.git
-   git push -u origin main
-   ```
-3. **Frontend (GitHub Pages):** repo → Settings → Pages → Source: **GitHub Actions**.
-   El workflow `.github/workflows/deploy.yml` lo compila y publica en cada push.
-   URL: `https://TU_USUARIO.github.io/musica/`
-4. **Backend (Render):** render.com → New → **Blueprint** → elige el repo (lee `render.yaml`).
-   O bien New → Web Service: Root Directory `backend`, Build `pip install -r requirements.txt`,
-   Start `uvicorn main:app --host 0.0.0.0 --port $PORT`, plan Free.
-5. En la app → ⚙ Ajustes → pega la URL de Render (`https://xxxx.onrender.com`) → Probar → Guardar.
-6. Móvil: abre la URL de Pages → menú del navegador → "Instalar app".
+## Publicar
+1. `.\subir.ps1 https://github.com/TU_USUARIO/TU_REPO.git`
+2. Frontend: GitHub → Settings → Pages → Source: **GitHub Actions**.
+3. Backend: Render → New → **Blueprint** (lee `render.yaml`) o New → Web Service con **Docker**,
+   Dockerfile `backend/Dockerfile`, contexto `backend`.
+   Un servicio Python antiguo no vale: el generador de PO Token necesita Docker.
+4. Comprueba `https://TU-APP.onrender.com/debug`: `po_token_provider` debe ser `OK` y `audio` `OK`.
+5. App → Ajustes → pega la URL nueva de Render.
 
-Notas: Render gratis se duerme a los 15 min (primera petición ~1 min). Si YouTube bloquea la IP de
-Render ("Sign in to confirm you're not a bot") la reproducción falla; ver README de problemas conocidos.
+Al actualizar `bgutil-ytdlp-pot-provider`, cambia la versión a la vez en `requirements.txt` y `Dockerfile`.

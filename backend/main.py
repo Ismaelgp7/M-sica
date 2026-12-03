@@ -4,16 +4,18 @@ import os
 import re
 import shutil
 import sys
+import threading
 import time
+import unicodedata
 from pathlib import Path
 from typing import Optional
-from urllib.parse import urljoin
 
 import httpx
 import yt_dlp
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from ytmusicapi import YTMusic
 
 app = FastAPI(title="IGP Sound backend")
 
@@ -25,268 +27,16 @@ app.add_middleware(
     expose_headers=["Content-Range", "Accept-Ranges", "Content-Length"],
 )
 
-
-# ---------- Fuentes: Piped -> Invidious -> yt-dlp (sin cookies) ----------
-def _env_list(name: str, default: str) -> list:
-    return [u.strip().rstrip("/") for u in os.getenv(name, default).split(",") if u.strip()]
-
-
-# Las instancias públicas caen a menudo: se pueden cambiar en Render sin tocar código
-PIPED_APIS = _env_list(
-    "PIPED_APIS",
-    "https://api.piped.private.coffee,https://pipedapi.kavin.rocks,"
-    "https://pipedapi.adminforge.de,https://pipedapi.leptons.xyz",
-)
-INVIDIOUS_APIS = _env_list("INVIDIOUS_APIS", "https://inv.nadeko.net,https://invidious.datura.network")
-
-UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
-API_TIMEOUT = 8
-COOLDOWN = 600  # una instancia caída no se vuelve a probar en 10 minutos
-_down: dict = {}
-_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
-_ANSI = re.compile(r"\x1b\[[0-9;]*m")
-
-
-def clean_error(e: Exception) -> str:
-    msg = _ANSI.sub("", str(e)).strip() or type(e).__name__
-    return re.sub(r"^ERROR:\s*", "", msg)[:300]
+# Catálogo: YouTube Music (ytmusicapi, sin cookies). Audio: yt-dlp + proveedor de PO Token (bgutil).
+POT_URL = os.getenv("POT_PROVIDER_URL", "http://127.0.0.1:4416")
+PLAYER_CLIENTS = [c.strip() for c in os.getenv("YT_PLAYER_CLIENTS", "mweb,ios").split(",") if c.strip()]
+YT_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
 
 def error_response(e: Exception, status: int = 502) -> JSONResponse:
-    msg = str(e)
+    msg = re.sub(r"\x1b\[[0-9;]*m", "", str(e))
+    msg = re.sub(r"^ERROR:\s*", "", msg).strip()[:300] or type(e).__name__
     return JSONResponse(status_code=status, content={"error": msg, "detail": msg})
-
-
-def _alive(bases: list) -> list:
-    """Instancias fuera de cuarentena (si todas están en cuarentena, se prueban todas)."""
-    ok = [b for b in bases if time.time() - _down.get(b, 0) > COOLDOWN]
-    return ok or bases
-
-
-def _api_json(base: str, path: str, params: Optional[dict] = None):
-    """GET a una instancia. Solo vale un 200 con JSON; si la instancia está rota, va a cuarentena."""
-    try:
-        r = httpx.get(base + path, params=params, headers={"User-Agent": UA}, timeout=API_TIMEOUT, follow_redirects=True)
-    except httpx.HTTPError as e:
-        _down[base] = time.time()
-        raise RuntimeError(type(e).__name__)
-    try:
-        data = r.json()
-    except ValueError:
-        data = None
-    if r.status_code != 200 or data is None:
-        # un 500 con "error" es fallo de ese vídeo, no de la instancia
-        detail = data.get("error") or data.get("message") if isinstance(data, dict) else None
-        if not detail:
-            _down[base] = time.time()
-        raise RuntimeError(f"HTTP {r.status_code} {str(detail or '')[:120]}".strip())
-    return data
-
-
-# ---------- yt-dlp (último recurso) ----------
-def _find_js_runtimes() -> dict:
-    """Runtime de JavaScript que yt-dlp necesita para YouTube ('deno' se instala con pip)."""
-    found = {}
-    exe = "deno.exe" if os.name == "nt" else "deno"
-    deno = shutil.which("deno") or next(
-        (str(p) for p in (Path(sys.executable).parent / exe, Path(sys.prefix) / "bin" / exe) if p.is_file()), None
-    )
-    if deno:
-        found["deno"] = {"path": deno}
-    node = shutil.which("node")
-    if node:
-        found["node"] = {"path": node}
-    return found
-
-
-JS_RUNTIMES = _find_js_runtimes()
-
-
-def ydl_opts(**extra) -> dict:
-    opts = {"quiet": True, "no_warnings": True, "skip_download": True, **extra}
-    opts.setdefault("extractor_args", {"youtube": {"player_client": ["web", "tv_embedded", "android"]}})
-    if JS_RUNTIMES:
-        opts["js_runtimes"] = JS_RUNTIMES
-    return opts
-
-
-# ---------- Búsqueda ----------
-def _item(vid: str, title, channel, secs) -> dict:
-    secs = int(secs) if secs and secs > 0 else 0
-    return {
-        "id": vid,
-        "title": title,
-        "channel": channel,
-        "duration": _fmt_duration(secs),
-        "seconds": secs,
-        "thumbnail": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
-    }
-
-
-def _search_piped(base: str, q: str) -> list:
-    data = _api_json(base, "/search", {"q": q, "filter": "videos"})
-    out = []
-    for x in data.get("items", []):
-        vid = (x.get("url") or "").partition("v=")[2][:11]
-        if x.get("type") == "stream" and _ID.match(vid):
-            out.append(_item(vid, x.get("title"), x.get("uploaderName"), x.get("duration")))
-    return out
-
-
-def _search_invidious(base: str, q: str) -> list:
-    data = _api_json(base, "/api/v1/search", {"q": q, "type": "video"})
-    return [
-        _item(x["videoId"], x.get("title"), x.get("author"), x.get("lengthSeconds"))
-        for x in data
-        if _ID.match(x.get("videoId") or "")
-    ]
-
-
-def _search_ytdlp(q: str, n: int) -> list:
-    with yt_dlp.YoutubeDL(ydl_opts(extract_flat=True)) as ydl:
-        info = ydl.extract_info(f"ytsearch{n}:{q}", download=False)
-    return [
-        _item(e["id"], e.get("title"), e.get("channel") or e.get("uploader"), e.get("duration"))
-        for e in info.get("entries", []) or []
-        if e and e.get("id")
-    ]
-
-
-def _search(q: str, n: int = 12) -> list:
-    errors = []
-    sources = [(b, lambda b=b: _search_piped(b, q)) for b in _alive(PIPED_APIS)]
-    sources += [(b, lambda b=b: _search_invidious(b, q)) for b in _alive(INVIDIOUS_APIS)]
-    sources.append(("yt-dlp", lambda: _search_ytdlp(q, n)))
-    for name, fn in sources:
-        try:
-            res = fn()
-            if res:
-                return res[:n]
-            errors.append(f"{name}: sin resultados")
-        except Exception as e:
-            errors.append(f"{name}: {clean_error(e)}")
-    raise RuntimeError("Ninguna fuente pudo buscar. " + " | ".join(errors))
-
-
-# ---------- Streams ----------
-_cache: dict = {}
-CACHE_TTL = 60 * 60 * 2
-
-
-def _track(url: str, headers: Optional[dict] = None) -> dict:
-    return {"url": url, "headers": headers or {"User-Agent": UA}}
-
-
-def _choose(audio: list, combined: list, video: list) -> dict:
-    """Cada lista: (puntuación, url). Audio solo si lo hay; para vídeo, mejor el combinado."""
-    best = lambda lst: max(lst, key=lambda t: t[0])[1] if lst else None
-    c = best(combined)
-    a = best(audio) or c
-    if not a:
-        raise RuntimeError("sin flujos de audio utilizables")
-    return {"audio": _track(a), "video": (_track(c or best(video)) if (c or video) else None)}
-
-
-def _height(label) -> int:
-    m = re.match(r"(\d+)", str(label or ""))
-    return int(m.group(1)) if m else 0
-
-
-def _video_score(mime: str, label) -> tuple:
-    h = _height(label)
-    return ("mp4" in mime, h <= 720, h if h <= 720 else -h)
-
-
-def _streams_piped(base: str, vid: str) -> dict:
-    data = _api_json(base, f"/streams/{vid}")
-    audio, combined, video = [], [], []
-    # se descartan HLS (Chrome no lo reproduce) y las copias LBRY (no son el archivo de YouTube)
-    usable = lambda s: s.get("url") and "mpegurl" not in (s.get("mimeType") or "").lower() and "LBRY" not in str(s.get("format"))
-    for s in filter(usable, data.get("audioStreams") or []):
-        audio.append((("mp4" in (s.get("mimeType") or ""), s.get("bitrate") or 0), s["url"]))
-    for s in filter(usable, data.get("videoStreams") or []):
-        if "odycdn" in s["url"]:
-            continue
-        entry = (_video_score(s.get("mimeType") or "", s.get("quality")), s["url"])
-        (video if s.get("videoOnly") else combined).append(entry)
-    return _choose(audio, combined, video)
-
-
-def _streams_invidious(base: str, vid: str) -> dict:
-    # local=true: las URLs pasan por la propia instancia (no quedan ligadas a nuestra IP)
-    data = _api_json(base, f"/api/v1/videos/{vid}", {"local": "true"})
-    audio, combined, video = [], [], []
-    for s in data.get("adaptiveFormats") or []:
-        kind, url = s.get("type") or "", s.get("url")
-        if not url:
-            continue
-        if kind.startswith("audio/"):
-            audio.append((("mp4" in kind, int(s.get("bitrate") or 0)), urljoin(base, url)))
-        elif kind.startswith("video/"):
-            video.append((_video_score(kind, s.get("qualityLabel")), urljoin(base, url)))
-    for s in data.get("formatStreams") or []:
-        if s.get("url"):
-            combined.append((_video_score(s.get("type") or "", s.get("qualityLabel")), urljoin(base, s["url"])))
-    return _choose(audio, combined, video)
-
-
-def _streams_ytdlp(vid: str, default_clients: bool = False) -> dict:
-    if default_clients:  # clientes que elige yt-dlp: suelen dar dos pistas separadas
-        fmt = "bestvideo[height<=720][vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]/bestaudio[ext=m4a]/bestaudio"
-        extra = {"extractor_args": {}}
-    else:
-        fmt = "best[ext=mp4][acodec!=none][vcodec!=none]/bestaudio[ext=m4a]/bestaudio/best"
-        extra = {}
-    with yt_dlp.YoutubeDL(ydl_opts(format=fmt, ignore_no_formats_error=True, **extra)) as ydl:
-        info = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
-    audio = video = None
-    for f in info.get("requested_formats") or [info]:
-        if not f.get("url") or not str(f.get("protocol", "")).startswith("http"):
-            continue
-        track = _track(f["url"], f.get("http_headers"))
-        if f.get("acodec") not in (None, "none"):
-            audio = track
-        if f.get("vcodec") not in (None, "none"):
-            video = track
-    if not audio:
-        raise RuntimeError("YouTube no devolvió ningún formato reproducible")
-    return {"audio": audio, "video": video}
-
-
-def _playable(track: dict) -> None:
-    """Comprueba que la URL entrega bytes de verdad antes de darla por buena."""
-    headers = {**track["headers"], "Range": "bytes=0-1"}
-    with httpx.stream("GET", track["url"], headers=headers, timeout=API_TIMEOUT, follow_redirects=True) as r:
-        ctype = r.headers.get("content-type", "")
-        if r.status_code not in (200, 206) or ctype.startswith(("text/", "application/json")):
-            raise RuntimeError(f"la URL de audio respondió {r.status_code} {ctype}".strip())
-
-
-def _sources(vid: str) -> list:
-    out = [(b, lambda b=b: _streams_piped(b, vid)) for b in _alive(PIPED_APIS)]
-    out += [(b, lambda b=b: _streams_invidious(b, vid)) for b in _alive(INVIDIOUS_APIS)]
-    out.append(("yt-dlp", lambda: _streams_ytdlp(vid)))
-    out.append(("yt-dlp (por defecto)", lambda: _streams_ytdlp(vid, True)))
-    return out
-
-
-def _extract(vid: str) -> dict:
-    cached = _cache.get(vid)
-    if cached and time.time() - cached[0] < CACHE_TTL:
-        return cached[1]
-    if not _ID.match(vid):
-        raise RuntimeError("id de vídeo no válido")
-    errors = []
-    for name, fn in _sources(vid):
-        try:
-            data = fn()
-            _playable(data["audio"])
-            data["source"] = name
-            _cache[vid] = (time.time(), data)
-            return data
-        except Exception as e:
-            errors.append(f"{name}: {clean_error(e)}")
-    raise RuntimeError("Ninguna fuente pudo entregar el audio. " + " | ".join(errors))
 
 
 def _fmt_duration(sec: Optional[float]) -> str:
@@ -298,6 +48,134 @@ def _fmt_duration(sec: Optional[float]) -> str:
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
 
 
+# ---------- YouTube Music ----------
+_ytm: Optional[YTMusic] = None
+
+
+def ytm() -> YTMusic:
+    global _ytm
+    if _ytm is None:
+        _ytm = YTMusic()
+    return _ytm
+
+
+def _clock(text) -> int:
+    total = 0
+    for part in str(text or "").split(":"):
+        total = total * 60 + (int(part) if part.isdigit() else 0)
+    return total
+
+
+def _item(t: dict) -> Optional[dict]:
+    vid = t.get("videoId")
+    if not vid:
+        return None
+    secs = int(t.get("duration_seconds") or _clock(t.get("length") or t.get("duration")))
+    thumbs = t.get("thumbnails") or t.get("thumbnail") or []
+    cover = thumbs[-1]["url"] if thumbs else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
+    cover = re.sub(r"=w\d+-h\d+", "=w544-h544", cover)  # carátula cuadrada grande
+    return {
+        "id": vid,
+        "title": t.get("title"),
+        "channel": ", ".join(a["name"] for a in t.get("artists") or [] if a.get("name")),
+        "duration": _fmt_duration(secs),
+        "seconds": secs,
+        "thumbnail": cover,
+    }
+
+
+def _search(q: str, n: int = 12) -> list:
+    found = ytm().search(q, filter="songs", limit=n)
+    return [x for x in map(_item, found) if x][:n]
+
+
+def _recommend(vid: str, n: int = 20) -> list:
+    """La 'radio' de YouTube Music a partir de una canción."""
+    tracks = ytm().get_watch_playlist(videoId=vid, radio=True, limit=n + 1).get("tracks", [])
+    return [x for x in map(_item, tracks) if x and x["id"] != vid][:n]
+
+
+# ---------- Audio (yt-dlp + PO Token) ----------
+class _Silent:
+    def debug(self, msg): pass
+    def warning(self, msg): pass
+    def error(self, msg): pass
+
+
+def _js_runtimes() -> dict:
+    found = {name: {} for name in ("node", "deno") if shutil.which(name)}
+    return found
+
+
+def ydl_opts(clients: Optional[list]) -> dict:
+    args = {"youtubepot-bgutilhttp": {"base_url": [POT_URL]}}
+    if clients:
+        args["youtube"] = {"player_client": clients}
+    return {
+        "quiet": True,
+        "no_warnings": True,
+        "logger": _Silent(),
+        "skip_download": True,
+        "socket_timeout": 15,
+        "format": "bestaudio[ext=m4a]/best[ext=mp4][acodec!=none]/bestaudio/best",
+        "extractor_args": args,
+        "js_runtimes": _js_runtimes(),
+    }
+
+
+_cache: dict = {}
+_locks: dict = {}
+CACHE_TTL = 60 * 60 * 2
+
+
+def _try_extract(vid: str, clients: Optional[list]) -> dict:
+    with yt_dlp.YoutubeDL(ydl_opts(clients)) as ydl:
+        info = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
+    f = (info.get("requested_formats") or [info])[0]
+    if not f.get("url") or not str(f.get("protocol", "")).startswith("http"):
+        raise RuntimeError("YouTube no devolvió ningún formato reproducible")
+    # YouTube activa la URL unos segundos después: pedirla antes da 403
+    wait = (f.get("available_at") or 0) - time.time()
+    if wait > 0:
+        time.sleep(min(wait, 15) + 0.5)
+    headers = f.get("http_headers") or {}
+    check = httpx.get(f["url"], headers={**headers, "Range": "bytes=0-1"}, timeout=15, follow_redirects=True)
+    if check.status_code not in (200, 206):
+        raise RuntimeError(f"la URL de audio respondió {check.status_code}")
+    ctype = "audio/mp4" if f.get("ext") in ("m4a", "mp4") else check.headers.get("content-type", "audio/webm")
+    return {"url": f["url"], "headers": headers, "type": ctype, "format": f.get("format_id")}
+
+
+def _extract(vid: str) -> dict:
+    with _locks.setdefault(vid, threading.Lock()):  # precarga y reproducción no extraen dos veces
+        cached = _cache.get(vid)
+        if cached and time.time() - cached[0] < CACHE_TTL:
+            return cached[1]
+        errors = []
+        for name, clients in ((",".join(PLAYER_CLIENTS), PLAYER_CLIENTS), ("por defecto", None)):
+            try:
+                data = _try_extract(vid, clients)
+                data["clients"] = name
+                _cache[vid] = (time.time(), data)
+                return data
+            except Exception as e:
+                errors.append(f"[{name}] {str(e)[:200]}")
+        raise RuntimeError(" | ".join(errors))
+
+
+def _check_id(vid: str):
+    if not YT_ID.match(vid):
+        raise HTTPException(400, "id no válido: vuelve a buscar la canción")
+
+
+def _pot_status() -> str:
+    try:
+        return "OK " + httpx.get(f"{POT_URL}/ping", timeout=5).json().get("version", "")
+    except Exception:
+        return "NO RESPONDE (sin generador de PO Token)"
+
+
+# ---------- Endpoints ----------
 @app.get("/")
 def root():
     return {"ok": True}
@@ -305,25 +183,130 @@ def root():
 
 @app.get("/debug")
 async def debug(id: str = "dQw4w9WgXcQ"):
-    """Diagnóstico: prueba TODAS las fuentes con un vídeo y dice cuál funciona."""
-    if not _ID.match(id):
-        raise HTTPException(400, "id no válido")
-    _down.clear()
+    _check_id(id)
+    out = {"yt_dlp": yt_dlp.version.__version__, "js_runtimes": list(_js_runtimes()),
+           "po_token_provider": await asyncio.to_thread(_pot_status), "player_clients": PLAYER_CLIENTS}
+    _cache.pop(id, None)
+    try:
+        d = await asyncio.to_thread(_extract, id)
+        out["audio"] = f"OK (clientes {d['clients']}, formato {d['format']})"
+    except Exception as e:
+        out["audio"] = str(e)[:500]
+    return out
 
-    def run(fn):
+
+@app.get("/search")
+async def search(q: str):
+    if not q.strip():
+        return []
+    try:
+        return await asyncio.to_thread(_search, q.strip())
+    except Exception as e:
+        return error_response(e)
+
+
+@app.get("/recommend")
+async def recommend(id: str):
+    _check_id(id)
+    try:
+        return await asyncio.to_thread(_recommend, id)
+    except Exception as e:
+        return error_response(e)
+
+
+@app.get("/stream")
+async def stream(id: str):
+    _check_id(id)
+    try:
+        await asyncio.to_thread(_extract, id)
+    except Exception as e:
+        return error_response(e)
+    return {"id": id, "proxy_audio": f"/proxy?id={id}"}
+
+
+@app.get("/proxy")
+async def proxy(id: str, request: Request):
+    _check_id(id)
+    try:
+        d = await asyncio.to_thread(_extract, id)
+    except Exception as e:
+        return error_response(e)
+    res = await _forward(d["url"], d["headers"], request, d["type"])
+    if res.status_code >= 400:
+        _cache.pop(id, None)
+    return res
+
+
+async def _forward(url: str, headers: dict, request: Request, ctype: str) -> Response:
+    headers = {k: v for k, v in headers.items() if k.lower() not in ("accept-encoding", "range")}
+    if "range" in request.headers:
+        headers["Range"] = request.headers["range"]
+    client = httpx.AsyncClient(timeout=httpx.Timeout(30, read=None), follow_redirects=True)
+    try:
+        upstream = await client.send(client.build_request("GET", url, headers=headers), stream=True)
+    except httpx.HTTPError as e:
+        await client.aclose()
+        return error_response(RuntimeError(f"no se pudo conectar con la fuente: {type(e).__name__}"))
+    if upstream.status_code >= 400:
+        await upstream.aclose()
+        await client.aclose()
+        return error_response(RuntimeError(f"la fuente respondió {upstream.status_code}"))
+
+    out = {"Accept-Ranges": "bytes", "Access-Control-Allow-Origin": "*"}
+    for h in ("Content-Length", "Content-Range"):
+        if h in upstream.headers:
+            out[h] = upstream.headers[h]
+
+    async def body():
         try:
-            data = fn()
-            _playable(data["audio"])
-            return "OK"
-        except Exception as e:
-            return clean_error(e)
+            async for chunk in upstream.aiter_raw():
+                yield chunk
+        finally:
+            await upstream.aclose()
+            await client.aclose()
 
-    sources = _sources(id)
-    results = await asyncio.gather(*[asyncio.to_thread(run, fn) for _, fn in sources])
-    return {"id": id, "fuentes": {name: res for (name, _), res in zip(sources, results)}}
+    return StreamingResponse(body(), status_code=upstream.status_code,
+                             media_type=ctype, headers=out)
 
 
-COVER_HOSTS = re.compile(r"^https://(i\.ytimg\.com|[a-z0-9-]+\.mzstatic\.com)/")
+def _words(text: str) -> set:
+    text = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode().lower()
+    text = re.sub(r"\(.*?\)|\[.*?\]", " ", text)
+    return set(re.findall(r"[a-z0-9]+", text))
+
+
+def _match(wanted: set, found: str) -> float:
+    return len(wanted & _words(found)) / len(wanted) if wanted else 0
+
+
+@app.get("/video")
+async def video(q: str, secs: int = 0):
+    """Videoclips de Dailymotion ordenados: coincidencia de título, 'oficial' y duración."""
+    try:
+        async with httpx.AsyncClient(timeout=10) as c:
+            r = await c.get(DAILYMOTION, params={
+                "search": q, "limit": 15, "fields": "id,title,duration,thumbnail_480_url,allow_embed"})
+        r.raise_for_status()
+        items = r.json().get("list", [])
+    except Exception as e:
+        return error_response(e)
+    wanted = _words(q)
+
+    def score(v):
+        s = _match(wanted, v.get("title")) * 3
+        if _words(v.get("title")) & {"official", "oficial", "videoclip"}:
+            s += 0.5
+        if secs:
+            s += max(0, 1 - abs((v.get("duration") or 0) - secs) / 60)
+        return s
+
+    good = [v for v in items if v.get("allow_embed", True) and _match(wanted, v.get("title")) >= 0.5]
+    good.sort(key=score, reverse=True)
+    return [{"id": v["id"], "title": v.get("title"), "duration": v.get("duration"),
+             "thumbnail": v.get("thumbnail_480_url")} for v in good[:3]]
+
+
+COVER_HOSTS = re.compile(r"^https://([a-z0-9-]+\.googleusercontent\.com|i\.ytimg\.com|[a-z0-9-]+\.mzstatic\.com)/")
 
 
 @app.get("/cover")
@@ -337,16 +320,6 @@ async def cover(url: str):
         raise HTTPException(404, "sin carátula")
     return Response(r.content, media_type=r.headers.get("content-type", "image/jpeg"),
                     headers={"Cache-Control": "public, max-age=86400", "Access-Control-Allow-Origin": "*"})
-
-
-@app.get("/search")
-async def search(q: str):
-    if not q.strip():
-        return []
-    try:
-        return await asyncio.to_thread(_search, q.strip())
-    except Exception as e:
-        return error_response(e)
 
 
 # ---------- Artistas / álbumes (iTunes Search API, gratis y sin clave) ----------
@@ -552,87 +525,20 @@ async def album(id: int):
 
 
 def _resolve(q: str, secs: int) -> str:
-    entries = _search(f"{q} audio", 6)
-    if secs:
-        best = min(entries, key=lambda e: abs((e["seconds"] or 10**6) - secs))
-        if abs((best["seconds"] or 10**6) - secs) <= max(15, secs * 0.2):
-            return best["id"]
-    return entries[0]["id"]
+    """'Artista - Canción' -> id de YouTube Music (por título y duración)."""
+    artist, _, title = q.partition(" - ")
+    wanted = _words(title or artist)
+    found = _search(q.replace(" - ", " "), 10)
+    good = [t for t in found if _match(wanted, t["title"]) >= 0.5
+            and (not secs or abs(t["seconds"] - secs) <= max(15, secs * 0.2))]
+    if not good:
+        raise RuntimeError("no se encontró esta canción en YouTube Music")
+    return good[0]["id"]
 
 
 @app.get("/resolve")
 async def resolve(q: str, secs: int = 0):
-    """Convierte 'artista - canción' en el id de YouTube más parecido (por duración)."""
     try:
         return {"id": await asyncio.to_thread(_resolve, q, secs)}
     except Exception as e:
-        return error_response(e)
-
-
-@app.get("/stream")
-async def stream(id: str):
-    """Busca una fuente que funcione y devuelve las rutas /proxy (con CORS) para el reproductor."""
-    try:
-        data = await asyncio.to_thread(_extract, id)
-    except Exception as e:
-        return error_response(e)
-    return {
-        "id": id,
-        "source": data["source"],
-        "proxy_audio": f"/proxy?id={id}&kind=audio",
-        "proxy_video": f"/proxy?id={id}&kind=video" if data["video"] else None,
-    }
-
-
-@app.get("/proxy")
-async def proxy(id: str, request: Request, kind: str = "audio"):
-    if kind not in ("audio", "video"):
-        raise HTTPException(400, "kind no válido")
-    try:
-        data = await asyncio.to_thread(_extract, id)
-    except Exception as e:
-        return error_response(e)
-    track = data.get(kind)
-    if not track:
-        raise HTTPException(404, f"no {kind} track")
-
-    headers = {k: v for k, v in track["headers"].items() if k.lower() not in ("accept-encoding", "range")}
-    if "range" in request.headers:
-        headers["Range"] = request.headers["range"]
-
-    client = httpx.AsyncClient(timeout=httpx.Timeout(30, read=None), follow_redirects=True)
-    try:
-        upstream = await client.send(client.build_request("GET", track["url"], headers=headers), stream=True)
-    except httpx.HTTPError as e:
-        await client.aclose()
-        _cache.pop(id, None)
-        return error_response(RuntimeError(f"no se pudo conectar con la fuente: {type(e).__name__}"))
-
-    if upstream.status_code >= 400:
-        await upstream.aclose()
-        await client.aclose()
-        _cache.pop(id, None)
-        return JSONResponse(
-            status_code=upstream.status_code,
-            content={"error": f"la fuente respondió {upstream.status_code} al reenviar el {kind}"},
-        )
-
-    out_headers = {"Accept-Ranges": "bytes", "Access-Control-Allow-Origin": "*"}
-    for h in ("Content-Length", "Content-Range"):
-        if h in upstream.headers:
-            out_headers[h] = upstream.headers[h]
-
-    async def body():
-        try:
-            async for chunk in upstream.aiter_raw():
-                yield chunk
-        finally:
-            await upstream.aclose()
-            await client.aclose()
-
-    return StreamingResponse(
-        body(),
-        status_code=upstream.status_code,
-        media_type=upstream.headers.get("content-type", "video/mp4"),
-        headers=out_headers,
-    )
+        return error_response(e, 404)

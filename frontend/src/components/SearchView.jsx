@@ -83,7 +83,7 @@ export default function SearchView({ q }) {
 
       {/* Resultados de YouTube */}
       {active && (
-        <h2 className="text-xl font-bold mt-6">En YouTube</h2>
+        <h2 className="text-xl font-bold mt-6">Canciones</h2>
       )}
       {loading && <p className="mt-3 text-white/60">Buscando…</p>}
       {error && <p className="mt-3 text-pink">{error}</p>}

@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { useStore } from '../store.jsx'
 
 export default function SettingsModal({ onClose }) {
-  const { backend, setBackend } = useStore()
+  const { backend, setBackend, dmPlayer, setDmPlayer } = useStore()
+  const [playerId, setPlayerId] = useState(dmPlayer)
   const [url, setUrl] = useState(backend)
   const [status, setStatus] = useState('')
 
@@ -20,6 +21,7 @@ export default function SettingsModal({ onClose }) {
 
   const save = () => {
     setBackend(clean(url))
+    setDmPlayer(playerId.replace(/[^A-Za-z0-9]/g, ''))
     onClose()
   }
 
@@ -35,6 +37,13 @@ export default function SettingsModal({ onClose }) {
           className="w-full rounded-lg bg-white/10 px-3 py-2 outline-none focus:ring-2 ring-neon"
         />
         <div className="text-sm mt-2 min-h-5 text-white/70">{status}</div>
+        <p className="text-sm text-white/60 mt-3 mb-2">Player ID de Dailymotion (opcional): activa la sincronización exacta del vídeo.</p>
+        <input
+          value={playerId}
+          onChange={(e) => setPlayerId(e.target.value)}
+          placeholder="p. ej. x1abc"
+          className="w-full rounded-lg bg-white/10 px-3 py-2 outline-none focus:ring-2 ring-neon"
+        />
         <div className="flex gap-2 mt-4 justify-end">
           <button onClick={test} className="px-4 py-2 rounded-lg bg-white/10 hover:bg-white/20">Probar</button>
           <button onClick={onClose} className="px-4 py-2 rounded-lg bg-white/10 hover:bg-white/20">Cancelar</button>
